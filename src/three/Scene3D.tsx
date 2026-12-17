@@ -5,7 +5,7 @@ import {continueRender, delayRender, getInputProps, random, useCurrentFrame} fro
 import * as THREE from 'three';
 import {FONT, fontReady} from '../font';
 import {CAN, FOV, SNAP_DIST, TAB, TAB_Y, TOP_DIST} from '../geo';
-import {C, lerp, out, ramp, S, whip} from '../timing';
+import {C, lerp, out, ramp, S, snap, whip} from '../timing';
 
 // ---------------------------------------------------------------- helpers
 const hull = (pts: [number, number][]) => {
@@ -71,7 +71,14 @@ const makeEnv = (hero = false) => {
       const strip = !hero && dLon < 0.028 && lat > -0.3 && lat < 1.35 ? 16 * (1 - dLon / 0.028) ** 0.6 : 0;
       // dim horizon band: lights the inside of the rim curl so the lid visibly joins the rim
       const horizon = !hero && lat > -0.25 && lat < 0.4 ? 0.16 : 0;
-      const top = hero ? (lat > 0.2 ? 0.25 + 0.9 * ((lat - 0.2) / 1.37) : 0.02) : lat > 0.35 ? 0.018 : 0.004;
+      const heroStrips = hero
+        ? [-2.7, -1.5, -0.35, 0.9, 2.1].reduce((a, c, k) => {
+            const d = Math.abs(((lon - c + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+            const wdt = k % 2 ? 0.05 : 0.09;
+            return a + (d < wdt && lat > -0.6 && lat < 1.2 ? 6 * (1 - d / wdt) ** 0.5 : 0);
+          }, 0)
+        : 0;
+      const top = hero ? (lat > 1.0 ? 0.5 : 0.015) + heroStrips : lat > 0.35 ? 0.018 : 0.004;
       const v = strip + top + (hero ? 0 : horizon);
       const i = (y * w + x) * 4;
       data[i] = data[i + 1] = data[i + 2] = v;
@@ -160,13 +167,15 @@ export const tabLift = (f: number) => {
   if (f < S.snap || f >= S.collapse) return 0; // closed can before the snap and for the hero
   // fast snap with a tiny overshoot, then held
   const t = ramp(f, S.snap, S.snap + 7, 0, 1, out);
-  const over = Math.sin(ramp(f, S.snap + 4, S.snap + 14, 0, 1, (x) => x) * Math.PI) * 0.06;
+  const over = Math.sin(ramp(f, S.snap + 4, S.snap + 14, 0, 1, out) * Math.PI) * 0.06;
   return LIFT * t + over;
 };
 
 const canSpin = (f: number) => {
-  if (f < S.collapse || f >= S.stop) return 0;
-  return -SPIN_W * (S.stop - f); // constant speed, then dead stop at beat 26
+  if (f < S.collapse) return 0;
+  if (f < S.stop) return -SPIN_W * (S.stop - f); // full speed right up to the beat
+  // dead stop on beat 26: tiny overshoot that snaps back in 6 frames, then nothing moves
+  return Math.sin(ramp(f, S.stop, S.stop + 6, 0, 1, out) * Math.PI) * 0.07;
 };
 
 const holeCenter0 = new THREE.Vector3(0, TAB_Y + TAB.depth + TAB.bevel, -TAB.holeY);
@@ -201,15 +210,12 @@ const lerpV = (a: THREE.Vector3, z: THREE.Vector3, t: number) => a.clone().lerp(
 type Pose = {pos: THREE.Vector3; target: THREE.Vector3; up: THREE.Vector3};
 
 export const cameraAt = (f: number): Pose => {
-  const startDist = 1.75;
-  const endDist0 = 1.35;
-  if (f < S.snap) {
-    return pose0(lerp(startDist, endDist0, ramp(f, 0, S.snap, 0, 1, (x) => x)));
-  }
+  const startDist = 1.55;
+    if (f < S.snap) return pose0(startDist); // locked off: only the light moves
   if (f < S.collapse) {
     // whip into the lifted ring, axis-on, at the hand-off distance
     const t = ramp(f, S.snap, S.swapTo2D, 0, 1, whip);
-    const a = pose0(endDist0);
+    const a = pose0(startDist);
     const lf = liftedFrame(LIFT);
     const b: Pose = {
       pos: lf.centre.clone().addScaledVector(lf.normal, SNAP_DIST),
@@ -224,21 +230,14 @@ export const cameraAt = (f: number): Pose => {
   const heroTheta = Math.acos(heroOff.y / heroR);
   const rimC = new THREE.Vector3(0, CAN.rimY, 0);
   const t = ramp(f, S.collapse + 4, S.collapse + 60, 0, 1, whip);
-  const drift = ramp(f, S.collapse + 60, S.push, 0, 1, (x) => x);
   const theta = lerp(0.0001, heroTheta, t);
-  const r = lerp(TOP_DIST, heroR, t) - drift * 0.25;
+  const r = lerp(TOP_DIST, heroR, t);
   const target = lerpV(rimC, HERO.target, t);
   let hero: Pose = {
     pos: target.clone().add(new THREE.Vector3(0, Math.cos(theta) * r, Math.sin(theta) * r)),
     target,
     up: new THREE.Vector3(0, Math.sin(theta), -Math.cos(theta)),
   };
-  // dead-stop shake
-  if (f >= S.stop && f < S.stop + 10) {
-    const k = (1 - (f - S.stop) / 10) * 0.05;
-    hero.pos.x += (random(`sx${f}`) - 0.5) * k;
-    hero.pos.y += (random(`sy${f}`) - 0.5) * k;
-  }
   if (f >= S.push) {
     const p = ramp(f, S.push, S.end - 1, 0, 1, whip);
     const a = pose0(startDist);
@@ -259,24 +258,24 @@ const envRotAt = (f: number) => {
 
 // how much "studio light" the scene gets; 0 at the 2D hand-offs
 const lightAt = (f: number) => {
-  if (f < S.collapse) return 1 - ramp(f, S.snap + 12, S.swapTo2D - 3, 0, 1, (x) => x);
-  return ramp(f, S.collapse + 2, S.collapse + 26, 0, 1, (x) => x);
+  if (f < S.collapse) return 1 - ramp(f, S.snap + 12, S.swapTo2D - 3, 0, 1, snap);
+  return ramp(f, S.collapse + 2, S.collapse + 26, 0, 1, snap);
 };
 // ring-pull glows off-white as it becomes the 2D dial
-const tabGlowAt = (f: number) => (f < S.collapse ? ramp(f, S.snap + 12, S.swapTo2D - 3, 0, 1, (x) => x) : 0);
+const tabGlowAt = (f: number) => (f < S.collapse ? ramp(f, S.snap + 12, S.swapTo2D - 3, 0, 1, snap) : 0);
 // rim glows off-white as the 2D tunnel ring hands over to it
-const rimGlowAt = (f: number) => (f >= S.collapse ? 1 - ramp(f, S.collapse + 2, S.collapse + 22, 0, 1, (x) => x) : 0);
+const rimGlowAt = (f: number) => (f >= S.collapse ? 1 - ramp(f, S.collapse + 2, S.collapse + 22, 0, 1, snap) : 0);
 
 // ---------------------------------------------------------------- scene
 const Lights: React.FC<{f: number}> = ({f}) => {
-  const L = f >= S.collapse ? lightAt(f) : 0; // ring pull: env strip only
+  const L = f >= S.collapse ? lightAt(f) * (1 - ramp(f, S.push + 4, S.push + 14, 0, 1, snap)) : 0; // ring pull: env strip only
   return (
     <>
       {/* rim lights: behind-left and behind-right, grazing the silhouette edges */}
       {/* slightly below + behind: the half-vector stays horizontal, so each light draws a
           vertical streak down the cylinder near its edge (camera looks down ~22deg) */}
-      <directionalLight position={[-7, -2.7, -1.8]} intensity={7 * L} />
-      <directionalLight position={[7, -2.7, -1.8]} intensity={7 * L} />
+      <directionalLight position={[-7, -3.9, -6.75]} intensity={6 * L} />
+      <directionalLight position={[7, -3.9, -6.75]} intensity={6 * L} />
       {/* soft top light for the lid / rim */}
       <directionalLight position={[0, 10, 2]} intensity={1.2 * L} />
     </>
@@ -352,7 +351,10 @@ const Can: React.FC<{f: number; label: THREE.Texture; env: THREE.Texture}> = ({f
   }, []);
   const mats = useMemo(
     () => ({
-      alu: new THREE.MeshStandardMaterial({color: '#d4d4d4', metalness: 1, roughness: 0.22}),
+      alu: new THREE.MeshStandardMaterial({
+        color: '#d8d8d8', metalness: 1, roughness: 0.1,
+        bumpMap: brush.concentric, bumpScale: 0.05, roughnessMap: brush.concentric,
+      }),
       lid: new THREE.MeshStandardMaterial({
         color: '#d0d0d0', metalness: 1, roughness: 0.13, side: THREE.DoubleSide,
         bumpMap: brush.concentric, bumpScale: 0.07, roughnessMap: brush.concentric,
@@ -366,7 +368,7 @@ const Can: React.FC<{f: number; label: THREE.Texture; env: THREE.Texture}> = ({f
       label: new THREE.MeshPhysicalMaterial({
         map: label, emissiveMap: label, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 1,
         metalness: 0, roughness: 0.35,
-        clearcoat: 1, clearcoatRoughness: 0.06, // lacquer: sharp white rim streaks
+        clearcoat: 1, clearcoatRoughness: 0.018, // lacquer: sharp white rim streaks
       }),
       opening: new THREE.MeshStandardMaterial({color: '#bdbdbd', metalness: 1, roughness: 0.35}),
     }),
@@ -418,7 +420,7 @@ export const Scene3D: React.FC<{width: number; height: number}> = ({width, heigh
   const f = useCurrentFrame();
   const env = useMemo(() => makeEnv(), []);
   const heroEnv = useMemo(() => makeEnv(true), []);
-  const envNow = f >= S.collapse ? heroEnv : env;
+  const envNow = f >= S.collapse && f < S.push + 14 ? heroEnv : env; // swap mid-whip so the last frame = frame 0
   const [label, setLabel] = useState<THREE.Texture | null>(null);
   const [handle] = useState(() => delayRender('can label'));
   useEffect(() => {

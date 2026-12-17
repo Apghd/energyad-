@@ -1,7 +1,7 @@
 import React from 'react';
 import {useCurrentFrame} from 'remotion';
 import {FONT} from './font';
-import {C, out, ramp, S, whip} from './timing';
+import {C, out, ramp, S, snap, whip} from './timing';
 
 const base: React.CSSProperties = {
   position: 'absolute',
@@ -18,18 +18,35 @@ const base: React.CSSProperties = {
 
 // LATE. TIRED. BEHIND. GO. — one at a time, each slammed in on a beat.
 const WORDS = ['LATE.', 'TIRED.', 'BEHIND.', 'GO.'];
+// Each word starts tiny deep in the tunnel, rushes at the camera and lands on its beat,
+// holds readable for half a beat, then flies past the lens. Depth comes from movement.
+const APPROACH = 18;
+const HOLD = 15;
+const EXIT = 10;
+const FAR_Z = 30;
+const PAST_Z = 0.04;
 export const TunnelWords: React.FC = () => {
   const f = useCurrentFrame();
+  if (f >= S.collapse) return null;
   let idx = -1;
   S.words.forEach((w, i) => {
-    if (f >= w) idx = i;
+    const end = i === 3 ? S.collapse : w + HOLD + EXIT;
+    if (f >= w - APPROACH && f < end) idx = i;
   });
-  if (idx < 0 || f >= S.collapse) return null;
-  const start = S.words[idx];
-  const punch = 1.22 - 0.22 * ramp(f, start, start + 6, 0, 1, out);
+  if (idx < 0) return null;
+  const w = S.words[idx];
   const isGo = idx === 3;
+  let z = 1;
+  if (f < w) {
+    // exponential depth so the rush reads at constant perspective speed; hard stop on the beat
+    const e = ramp(f, w - APPROACH, w, 0, 1, snap);
+    z = Math.pow(FAR_Z, 1 - e);
+  } else if (!isGo && f >= w + HOLD) {
+    const e = ramp(f, w + HOLD, w + HOLD + EXIT, 0, 1, (x) => x * x);
+    z = Math.pow(PAST_Z, e);
+  }
   // GO: sucked into the vanishing point as the tunnel collapses
-  const through = isGo ? 1 - ramp(f, S.collapse - 15, S.collapse - 1, 0, 1, (x) => x * x * x) : 1;
+  const collapse = isGo ? 1 - ramp(f, S.collapse - 15, S.collapse - 1, 0, 1, (x) => x * x * x) : 1;
   return (
     <div
       style={{
@@ -38,7 +55,7 @@ export const TunnelWords: React.FC = () => {
         letterSpacing: '0.07em', // no letters touch
         paddingLeft: '0.07em', // re-centre (trailing spacing)
         color: isGo ? C.orange : C.off,
-        transform: `scale(${punch * through})`,
+        transform: `scale(${collapse / z})`,
       }}
     >
       {WORDS[idx]}

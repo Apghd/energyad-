@@ -67,7 +67,8 @@ const handDeg = (f: number) => {
 export const speedAt = (f: number) => {
   let v = 0;
   for (const [t, val] of SPEED_STEPS) {
-    if (f >= t) v = lerp(v, val, ramp(f, t, t + 7, 0, 1, out));
+    // each step snaps in over 7 frames and LANDS on its beat
+    if (f >= t - 7) v = lerp(v, val, ramp(f, t - 7, t, 0, 1, out));
   }
   return v;
 };
@@ -78,7 +79,7 @@ const needleDeg = (f: number) => {
   let d = speedToDeg(speedAt(f));
   if (f >= S.limit) {
     // slam into the pin: overshoot + chatter
-    d += Math.sin(ramp(f, S.limit, S.limit + 6, 0, 1, (x) => x) * Math.PI) * 6;
+    d += Math.sin(ramp(f, S.limit, S.limit + 6, 0, 1, out) * Math.PI) * 6;
     d += (random(`n${f}`) - 0.5) * 2.2 * (f < S.dive ? 1 : 0);
   }
   return d;
@@ -91,9 +92,12 @@ const travelAt = (f: number) => {
   if (f < S.dive) return 0;
   const dive = ramp(f, S.dive, S.dive + 30, 0, 1.0, whip);
   if (f < S.dive + 30) return dive * (1 - near * 0.5);
-  let t = 1 + ((f - S.dive - 30) * SP) / 14;
-  for (const w of S.words.slice(1)) t += SP * 1.2 * ramp(f, w, w + 9, 0, 1, out);
-  t += Math.max(0, f - S.words[3]) * (SP / 14); // GO: double speed
+  // no constant drift: the tunnel surges forward on every 8th note (15f), double on GO
+  let t = 1;
+  for (let s8 = S.dive + 30; s8 < S.collapse; s8 += 15) {
+    const amt = s8 >= S.words[3] ? 2.4 : 1.15;
+    t += SP * amt * ramp(f, s8, s8 + 9, 0, 1, out);
+  }
   return t;
 };
 
@@ -108,9 +112,14 @@ export const Circle2D: React.FC = () => {
 
   // --- hand-off morph: thick ring-pull silhouette retracts into a thin bezel
   const m = ramp(f, S.swapTo2D, S.swapTo2D + 16, 0, 1, snap);
-  const ringOut = lerp(RING_OUT_EFF * K, BEZEL_OUT, m);
-  const noseDist = lerp((TAB.holeY - TAB.noseY) * K, 0, m);
-  const noseR = lerp((TAB.noseR + TAB.bevel) * K, BEZEL_OUT, m);
+  // start values calibrated to the measured 3D silhouette at frame 149 (rounded bevel
+  // makes the rendered hole 314.5px / outer 553.5px vs the nominal 330 / 560)
+  const HOLE_CAL = 314.5 / 329.5;
+  const OUT_CAL = 553.5 / 560.5;
+  const ringOut = lerp(RING_OUT_EFF * K * OUT_CAL, BEZEL_OUT, m);
+  const noseDist = lerp((TAB.holeY - TAB.noseY) * K * OUT_CAL, 0, m);
+  const noseR = lerp((TAB.noseR + TAB.bevel) * K * OUT_CAL, BEZEL_OUT, m);
+  const holeNow = lerp(BEZEL_IN * HOLE_CAL, BEZEL_IN, m);
 
   const isSpeedo = f >= S.speedo;
   const tm = ramp(f, S.speedo, S.speedo + 18, 0, 1, snap); // tick re-layout
@@ -139,14 +148,20 @@ export const Circle2D: React.FC = () => {
     giant = secs.toFixed(2).padStart(5, '0');
   }
   // speedo: dial whips right on the limit hit so MAX reads whole on the left; recentres on the dive
-  const dialX =
-    470 * ramp(f, S.limit, S.limit + 7, 0, 1, snap) * (1 - ramp(f, S.dive, S.dive + 16, 0, 1, snap));
-  const maxPunch = 1.15 - 0.15 * ramp(f, S.limit, S.limit + 6, 0, 1, out);
+  // the needle slams the pin on beat 13 and knocks the whole dial right: hard whip,
+  // small overshoot, short decaying shake. Recentres on the dive.
+  const hit = ramp(f, S.limit, S.limit + 5, 0, 1, out);
+  const over = Math.sin(ramp(f, S.limit + 4, S.limit + 11, 0, 1, out) * Math.PI) * 34;
+  const shakeK = f >= S.limit + 4 && f < S.limit + 16 ? (1 - (f - S.limit - 4) / 12) * 14 : 0;
+  const back = 1 - ramp(f, S.dive, S.dive + 16, 0, 1, snap);
+  const dialX = (520 * hit + over + (random(`dx${f}`) - 0.5) * shakeK) * back;
+  const dialY = (random(`dy${f}`) - 0.5) * shakeK * back;
+  const maxPunch = 1.12 - 0.12 * ramp(f, S.limit + 2, S.limit + 8, 0, 1, out);
 
   // tunnel rings
   const rings: {r: number; w: number; c: string; k: number}[] = [];
   if (f >= S.dive) {
-    const farVis = lerp(1, 34, ramp(f, S.dive, S.dive + 24, 0, 1, (x) => x));
+    const farVis = lerp(1, 34, ramp(f, S.dive, S.dive + 24, 0, 1, out));
     const kMin = Math.max(1, Math.ceil((travel + near - 1) / SP));
     const goBeat = f >= S.words[3] && col === 0; // GO: rings drop to grey so the orange word owns it
     for (let k = kMin; k < kMin + 90; k++) {
@@ -166,29 +181,15 @@ export const Circle2D: React.FC = () => {
 
   return (
     <svg width={1920} height={1080} viewBox="0 0 1920 1080" style={{position: 'absolute', inset: 0}}>
-      <g transform="translate(960 540)">
+      {/* the whole tunnel hangs off the dial, so it opens wherever the dial is mid-recentre */}
+      <g transform={`translate(${960 + dialX} ${540 + dialY})`}>
         {rings.map((r) => (
           <circle key={r.k} r={r.r} fill="none" stroke={r.c} strokeWidth={Math.min(r.w, 2 * r.r)} />
         ))}
         {showDial && (
           <g transform={`scale(${s0})`}>
-            {/* MAX: screen-left, clear of the shifted dial, flies off with the dive */}
-            {limitHit && (
-              <text
-                x={0}
-                y={0}
-                textAnchor="middle"
-                dominantBaseline="central"
-                textLength={880}
-                lengthAdjust="spacingAndGlyphs"
-                transform={`translate(${-960 + 70 + 440} 0) scale(${maxPunch})`}
-                fill={C.off}
-                style={{fontFamily: FONT, fontSize: 700}}
-              >
-                MAX
-              </text>
-            )}
-            <g transform={`translate(${dialX} 0)`}>
+            {/* MAX: huge, M cropped by the left edge, X clear of the dial; flies off with the dive */}
+            <g>
             {/* giant cropped type behind the dial face */}
             <text
               x={0}
@@ -207,7 +208,7 @@ export const Circle2D: React.FC = () => {
               fillRule="evenodd"
             />
             {/* bezel / ring-pull silhouette */}
-            <path d={tabPath(ringOut, noseDist, noseR, BEZEL_IN)} fill={ringColor} fillRule="evenodd" />
+            <path d={tabPath(ringOut, noseDist, noseR, holeNow)} fill={ringColor} fillRule="evenodd" />
             {/* crown */}
             {crown > 0.001 && (
               <g transform={`translate(0 ${-BEZEL_OUT + 4 + press * 10}) scale(1 ${crown})`}>
@@ -273,6 +274,15 @@ export const Circle2D: React.FC = () => {
           </g>
         )}
       </g>
+      {f >= S.limit + 2 && f < S.dive + 12 && (
+        <g transform={`translate(${440 - 2600 * ramp(f, S.dive, S.dive + 10, 0, 1, (x) => x * x * x)} ${540 + dialY}) scale(${maxPunch})`}>
+          {/* MAX: huge, M cropped by the left edge, X clear of the dial */}
+          <text x={0} y={0} textAnchor="middle" dominantBaseline="central" textLength={1200}
+            lengthAdjust="spacingAndGlyphs" fill={C.off} style={{fontFamily: FONT, fontSize: 1000}}>
+            MAX
+          </text>
+        </g>
+      )}
     </svg>
   );
 };
