@@ -3,7 +3,8 @@ import sys, glob, os
 import numpy as np
 from PIL import Image
 src, dst, n = sys.argv[1], sys.argv[2], int(sys.argv[3])
-fs = sorted(glob.glob(os.path.join(src, '*.jpeg')))
+import re
+fs = sorted(glob.glob(os.path.join(src, '*.jpeg')), key=lambda p: int(re.findall(r'(\d+)\.jpeg$', p)[0]))  # numeric: names mix 3- and 4-digit padding
 for i in range(len(fs) // n):
     acc = None
     for p in fs[i * n:(i + 1) * n]:
