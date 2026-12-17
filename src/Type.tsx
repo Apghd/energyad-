@@ -34,7 +34,9 @@ export const TunnelWords: React.FC = () => {
     <div
       style={{
         ...base,
-        fontSize: isGo ? 1150 : 760,
+        fontSize: isGo ? 900 : 540,
+        letterSpacing: '0.07em', // no letters touch
+        paddingLeft: '0.07em', // re-centre (trailing spacing)
         color: isGo ? C.orange : C.off,
         transform: `scale(${punch * through})`,
       }}
@@ -44,36 +46,48 @@ export const TunnelWords: React.FC = () => {
   );
 };
 
-// Giant LAP behind the can.
+// End frame layout: giant LAP cropped by the top/sides with its baseline at y=LAP_BASE.
+// Below it is a clean black band; "Go again." lives there, left of the can, and never
+// crosses the letters or the can.
+const LAP_BASE = 800;
 export const BackLap: React.FC = () => {
   const f = useCurrentFrame();
   if (f < S.lap) return null;
-  const punch = 1.18 - 0.18 * ramp(f, S.lap, S.lap + 6, 0, 1, out);
+  const punch = 1.12 - 0.12 * ramp(f, S.lap, S.lap + 6, 0, 1, out);
   const away = ramp(f, S.push, S.push + 26, 0, 1, whip) * 1500; // camera rises over the can
   return (
-    <div style={{...base, fontSize: 1560, color: C.off, transform: `translateY(${70 + away}px) scale(${punch})`}}>
-      LAP
-    </div>
+    <svg width={1920} height={1080} style={{position: 'absolute', inset: 0}}>
+      <g transform={`translate(960 ${LAP_BASE + away}) scale(${punch})`}>
+        <text x={0} y={0} textAnchor="middle" fill={C.off} textLength={2040} lengthAdjust="spacingAndGlyphs"
+          style={{fontFamily: FONT, fontSize: 1180}}>
+          LAP
+        </text>
+      </g>
+    </svg>
   );
 };
 
 export const GoAgain: React.FC = () => {
   const f = useCurrentFrame();
   if (f < S.goAgain) return null;
-  const slide = (1 - ramp(f, S.goAgain, S.goAgain + 8, 0, 1, out)) * -120;
-  const away = ramp(f, S.push, S.push + 22, 0, 1, whip) * 900;
+  const slide = (1 - ramp(f, S.goAgain, S.goAgain + 8, 0, 1, out)) * -700;
+  const exit = ramp(f, S.push, S.push + 10, 0, 1, whip) * -800; // leaves before the can moves
   return (
     <div
       style={{
         position: 'absolute',
-        left: 90,
-        bottom: 70,
+        left: 80,
+        top: LAP_BASE + 40,
+        height: 1080 - LAP_BASE - 40,
+        display: 'flex',
+        alignItems: 'center',
         fontFamily: FONT,
-        fontSize: 210,
-        lineHeight: 0.85,
+        fontSize: 150,
+        lineHeight: 1,
+        letterSpacing: '0.02em',
         color: C.orange,
         whiteSpace: 'nowrap',
-        transform: `translate(${slide}px, ${away}px)`,
+        transform: `translateX(${slide + exit}px)`,
       }}
     >
       Go again.

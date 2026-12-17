@@ -12,21 +12,21 @@ export const TAB = {
   holeR: 0.135,
   noseY: -0.08,
   noseR: 0.1,
-  depth: 0.016,
-  bevel: 0.004,
+  depth: 0.026,
+  bevel: 0.011, // rounded rolled edge
   liftDeg: 78,
 };
 export const HOLE_R_EFF = TAB.holeR - TAB.bevel;
 export const RING_OUT_EFF = TAB.ringOut + TAB.bevel;
 
-// Can, in world units (radius 1).
+// Slim 250ml can, in world units (radius 1). Real slim can: 53mm x 134mm (~2.5:1).
 export const CAN = {
-  bodyBottom: 0.2,
-  bodyTop: 3.2,
-  lidY: 3.47,
-  rimY: 3.55,
-  rimR: 0.87,
-  rimTube: 0.035,
+  bodyBottom: 0.18,
+  bodyTop: 4.62,
+  lidY: 4.895, // shallow chuck wall: lid runs straight into the rim
+  rimY: 4.93,
+  rimR: 0.86,
+  rimTube: 0.034,
 };
 export const TAB_Y = CAN.lidY + 0.006;
 

@@ -46,7 +46,7 @@ const tabGeometry = () => {
     bevelEnabled: true,
     bevelThickness: TAB.bevel,
     bevelSize: TAB.bevel,
-    bevelSegments: 2,
+    bevelSegments: 6,
     curveSegments: 96,
   });
   return g;
@@ -59,7 +59,7 @@ const openingGeometry = () => {
 
 // Studio environment: black with one tall softbox strip + faint top light.
 // Rotating it (scene.environmentRotation) sweeps the highlight over the metal.
-const makeEnv = () => {
+const makeEnv = (hero = false) => {
   const w = 1024, h = 512;
   const data = new Float32Array(w * h * 4);
   for (let y = 0; y < h; y++) {
@@ -67,10 +67,12 @@ const makeEnv = () => {
     for (let x = 0; x < w; x++) {
       const lon = (x / w) * Math.PI * 2 - Math.PI;
       const dLon = Math.abs(lon);
-      const strip = dLon < 0.09 && lat > -0.25 && lat < 1.3 ? 7 * (1 - dLon / 0.09) ** 0.5 : 0;
-      const fill = Math.abs(lon - 2.2) < 0.5 && lat > 0.1 && lat < 0.9 ? 0.5 : 0;
-      const top = lat > 0.35 ? 0.09 * Math.min(1, (lat - 0.35) / 0.5) : 0.01;
-      const v = strip + fill + top;
+      // one narrow, hot strip; everything else almost black
+      const strip = !hero && dLon < 0.028 && lat > -0.3 && lat < 1.35 ? 16 * (1 - dLon / 0.028) ** 0.6 : 0;
+      // dim horizon band: lights the inside of the rim curl so the lid visibly joins the rim
+      const horizon = !hero && lat > -0.25 && lat < 0.4 ? 0.16 : 0;
+      const top = hero ? (lat > 0.2 ? 0.25 + 0.9 * ((lat - 0.2) / 1.37) : 0.02) : lat > 0.35 ? 0.018 : 0.004;
+      const v = strip + top + (hero ? 0 : horizon);
       const i = (y * w + x) * 4;
       data[i] = data[i + 1] = data[i + 2] = v;
       data[i + 3] = 1;
@@ -83,41 +85,70 @@ const makeEnv = () => {
   return t;
 };
 
+// Fine brushing: random per-line height. `along` = lines vary along v (concentric on a lathe)
+// or along u (straight, for the tab).
+const makeBrush = (along: 'u' | 'v', n = 4096) => {
+  const w = along === 'u' ? n : 4;
+  const h = along === 'u' ? 4 : n;
+  const d = new Uint8Array(w * h * 4);
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const line = Array.from({length: n}, () => rnd());
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const k = along === 'u' ? x : y;
+      const v = Math.round(110 + 110 * (0.65 * line[k] + 0.35 * line[(k * 7 + 3) % n]));
+      const i = (y * w + x) * 4;
+      d[i] = d[i + 1] = d[i + 2] = v;
+      d[i + 3] = 255;
+    }
+  const t = new THREE.DataTexture(d, w, h, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
+};
+
+const LABEL_W = 2048;
+const LABEL_H = Math.round((LABEL_W * (CAN.bodyTop - CAN.bodyBottom)) / (2 * Math.PI)); // square texels
 const makeLabel = () => {
-  const cw = 2048, ch = 1024;
+  const cw = LABEL_W, ch = LABEL_H;
   const cv = document.createElement('canvas');
   cv.width = cw;
   cv.height = ch;
   const g = cv.getContext('2d')!;
-  g.fillStyle = C.black;
-  g.fillRect(0, 0, cw, ch);
-  // giant vertical LAP, cropped top and bottom by the label edge
-  g.save();
-  g.translate(cw / 2, ch / 2);
-  g.rotate(-Math.PI / 2);
-  g.fillStyle = C.off;
-  g.font = `1000px ${FONT}`;
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.fillText('LAP', 0, 40);
-  g.restore();
-  // single acid-orange bar + small copy
   g.fillStyle = C.orange;
-  g.fillRect(cw / 2 + 380, 0, 46, ch);
-  g.fillStyle = C.off;
-  g.font = `64px ${FONT}`;
+  g.fillRect(0, 0, cw, ch);
+  g.fillStyle = C.black;
+  g.textAlign = 'center';
+  g.textBaseline = 'alphabetic';
+  // LAP: fits inside ~100deg of arc so it reads flat-on from the front, stretched tall
+  const targetW = (88 / 360) * cw; // inside the rim-light streaks
+  g.font = `400px ${FONT}`;
+  const m = g.measureText('LAP');
+  const fs = (400 * targetW) / m.width;
+  const capH = (m.actualBoundingBoxAscent / 400) * fs;
+  const stretch = 1.75;
+  const midY = ch * 0.47;
   g.save();
-  g.translate(cw / 2 + 500, ch - 60);
-  g.rotate(-Math.PI / 2);
-  g.fillText('GO AGAIN.', 0, 0);
+  g.translate(cw / 2, midY + (capH * stretch) / 2);
+  g.scale(1, stretch);
+  g.font = `${fs}px ${FONT}`;
+  g.fillText('LAP', 0, 0);
   g.restore();
-  g.font = `44px ${FONT}`;
-  g.fillText('ENERGY · 330ML', cw / 2 - 900, ch - 60);
+  // small copy, still inside the front arc
+  g.font = `56px ${FONT}`;
+  g.fillText('GO AGAIN.', cw / 2, midY - (capH * stretch) / 2 - 50);
+  g.font = `40px ${FONT}`;
+  g.fillText('ENERGY  ·  250ML', cw / 2, ch - 70);
+  g.fillRect(cw / 2 - targetW / 2, ch - 140, targetW, 8);
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = THREE.RepeatWrapping;
-  t.offset.x = 0.5; // put the logo at u=0 (faces +z)
-  t.anisotropy = 4;
+  t.offset.x = 0.5; // canvas centre at u=0, which faces +z (the hero camera)
+  t.anisotropy = 8;
   return t;
 };
 
@@ -157,9 +188,12 @@ const liftedFrame = (a: number) => {
   return {centre, normal, up};
 };
 
+const HERO_TILT = (22 * Math.PI) / 180;
+const HERO_DIST = 10.9;
+const HERO_TARGET = new THREE.Vector3(0, 2.5, 0);
 const HERO = {
-  pos: new THREE.Vector3(0, 2.3, 8.6),
-  target: new THREE.Vector3(0, 1.8, 0),
+  pos: HERO_TARGET.clone().add(new THREE.Vector3(0, Math.sin(HERO_TILT), Math.cos(HERO_TILT)).multiplyScalar(HERO_DIST)),
+  target: HERO_TARGET,
 };
 
 const lerpV = (a: THREE.Vector3, z: THREE.Vector3, t: number) => a.clone().lerp(z, t);
@@ -192,7 +226,7 @@ export const cameraAt = (f: number): Pose => {
   const t = ramp(f, S.collapse + 4, S.collapse + 60, 0, 1, whip);
   const drift = ramp(f, S.collapse + 60, S.push, 0, 1, (x) => x);
   const theta = lerp(0.0001, heroTheta, t);
-  const r = lerp(TOP_DIST, heroR, t) - drift * 0.35;
+  const r = lerp(TOP_DIST, heroR, t) - drift * 0.25;
   const target = lerpV(rimC, HERO.target, t);
   let hero: Pose = {
     pos: target.clone().add(new THREE.Vector3(0, Math.cos(theta) * r, Math.sin(theta) * r)),
@@ -235,19 +269,25 @@ const rimGlowAt = (f: number) => (f >= S.collapse ? 1 - ramp(f, S.collapse + 2, 
 
 // ---------------------------------------------------------------- scene
 const Lights: React.FC<{f: number}> = ({f}) => {
-  // ring-pull close-ups stay dark: only the env strip sweeps; key lights are for the hero label
-  const L = lightAt(f) * (f >= S.collapse ? 1 : 0.1);
+  const L = f >= S.collapse ? lightAt(f) : 0; // ring pull: env strip only
   return (
     <>
-      <ambientLight intensity={0.35 * L} />
-      <directionalLight position={[-4, 5, 6]} intensity={2.2 * L} />
-      <directionalLight position={[6, 2, -3]} intensity={1.2 * L} />
+      {/* rim lights: behind-left and behind-right, grazing the silhouette edges */}
+      {/* slightly below + behind: the half-vector stays horizontal, so each light draws a
+          vertical streak down the cylinder near its edge (camera looks down ~22deg) */}
+      <directionalLight position={[-7, -2.7, -1.8]} intensity={7 * L} />
+      <directionalLight position={[7, -2.7, -1.8]} intensity={7 * L} />
+      {/* soft top light for the lid / rim */}
+      <directionalLight position={[0, 10, 2]} intensity={1.2 * L} />
     </>
   );
 };
 
 const Rig: React.FC<{f: number; env: THREE.Texture}> = ({f, env}) => {
-  const {camera, scene} = useThree();
+  const {camera, scene, gl} = useThree();
+  // flat colour pipeline: no tone mapping, sRGB out, so 3D orange/off-white match the 2D hex values
+  gl.toneMapping = THREE.NoToneMapping;
+  gl.outputColorSpace = THREE.SRGBColorSpace;
   scene.environment = env;
   scene.environmentRotation.set(0, envRotAt(f), 0);
   const p = cameraAt(f);
@@ -262,86 +302,110 @@ const Rig: React.FC<{f: number; env: THREE.Texture}> = ({f, env}) => {
   return null;
 };
 
+// Lid profile (r, y): flat panel -> groove -> countersink -> chuck wall that runs
+// straight up into the rim curl, so there is no gap between lid and rim.
+const lidProfile = () => {
+  const L = CAN.lidY, R = CAN.rimY, rIn = CAN.rimR - CAN.rimTube * 0.6;
+  const pts: [number, number][] = [
+    [0.0, L], [0.69, L], [0.705, L - 0.008], [0.735, L - 0.008], [0.75, L],
+    [0.80, L], [0.81, L - 0.012], [0.818, L - 0.012], [0.824, L + 0.005],
+    [rIn - 0.002, R - 0.012], [rIn, R],
+  ];
+  return pts.map(([r, y]) => new THREE.Vector2(r, y));
+};
+
 const Can: React.FC<{f: number; label: THREE.Texture; env: THREE.Texture}> = ({f, label, env}) => {
   const geo = useMemo(
     () => ({
       tab: tabGeometry(),
       opening: openingGeometry(),
+      lid: new THREE.LatheGeometry(lidProfile(), 192),
       neck: new THREE.LatheGeometry(
         [
           new THREE.Vector2(1.0, CAN.bodyTop - 0.001),
-          new THREE.Vector2(0.985, CAN.bodyTop + 0.08),
-          new THREE.Vector2(0.93, CAN.bodyTop + 0.2),
-          new THREE.Vector2(0.885, CAN.rimY - 0.04),
-          new THREE.Vector2(0.87, CAN.rimY),
+          new THREE.Vector2(0.99, CAN.bodyTop + 0.06),
+          new THREE.Vector2(0.94, CAN.bodyTop + 0.16),
+          new THREE.Vector2(0.89, CAN.rimY - 0.05),
+          new THREE.Vector2(CAN.rimR, CAN.rimY),
         ],
-        128,
+        160,
       ),
       bottom: new THREE.LatheGeometry(
         [
-          new THREE.Vector2(0.0, 0.16),
+          new THREE.Vector2(0.0, 0.14),
           new THREE.Vector2(0.62, 0.05),
           new THREE.Vector2(0.84, 0.0),
           new THREE.Vector2(0.95, 0.04),
           new THREE.Vector2(1.0, CAN.bodyBottom + 0.001),
         ],
-        128,
+        160,
       ),
     }),
     [],
   );
+  const brush = useMemo(() => {
+    const concentric = makeBrush('v');
+    concentric.repeat.set(1, 1);
+    const straight = makeBrush('u');
+    straight.repeat.set(2.2, 1);
+    return {concentric, straight};
+  }, []);
   const mats = useMemo(
     () => ({
-      alu: new THREE.MeshStandardMaterial({color: '#cfcfcf', metalness: 1, roughness: 0.22}),
-      lid: new THREE.MeshStandardMaterial({color: '#bdbdbd', metalness: 1, roughness: 0.3}),
-      rim: new THREE.MeshStandardMaterial({color: '#d8d8d8', metalness: 1, roughness: 0.18}),
-      tab: new THREE.MeshStandardMaterial({color: '#e0e0e0', metalness: 1, roughness: 0.16}),
-      label: new THREE.MeshStandardMaterial({map: label, metalness: 0.15, roughness: 0.42}),
-      opening: new THREE.MeshStandardMaterial({color: '#9a9a9a', metalness: 1, roughness: 0.45}),
+      alu: new THREE.MeshStandardMaterial({color: '#d4d4d4', metalness: 1, roughness: 0.22}),
+      lid: new THREE.MeshStandardMaterial({
+        color: '#d0d0d0', metalness: 1, roughness: 0.13, side: THREE.DoubleSide,
+        bumpMap: brush.concentric, bumpScale: 0.07, roughnessMap: brush.concentric,
+      }),
+      rim: new THREE.MeshStandardMaterial({color: '#dadada', metalness: 1, roughness: 0.16}),
+      tab: new THREE.MeshStandardMaterial({
+        color: '#e2e2e2', metalness: 1, roughness: 0.09,
+        bumpMap: brush.straight, bumpScale: 0.06, roughnessMap: brush.straight,
+      }),
+      // flat printed colour: mostly emissive so it matches the 2D hex; lights only add rims
+      label: new THREE.MeshPhysicalMaterial({
+        map: label, emissiveMap: label, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 1,
+        metalness: 0, roughness: 0.35,
+        clearcoat: 1, clearcoatRoughness: 0.06, // lacquer: sharp white rim streaks
+      }),
+      opening: new THREE.MeshStandardMaterial({color: '#bdbdbd', metalness: 1, roughness: 0.35}),
     }),
-    [label],
+    [label, brush],
   );
   const L = lightAt(f);
   for (const m of Object.values(mats)) {
     m.envMap = env;
     m.envMapRotation.set(0, envRotAt(f), 0); // material envMap ignores scene.environmentRotation
   }
-  for (const m of [mats.alu, mats.lid, mats.label, mats.opening]) m.envMapIntensity = L;
+  for (const m of [mats.alu, mats.lid, mats.opening, mats.tab, mats.rim]) m.envMapIntensity = L;
+  mats.label.envMapIntensity = 0;
+  // label colour is held at its flat value except at the 2D hand-off (black when unlit)
+  mats.label.emissiveIntensity = f >= S.collapse ? L : 1;
   const tg = tabGlowAt(f);
-  mats.tab.envMapIntensity = L;
   mats.tab.emissive.set(C.off);
   mats.tab.emissiveIntensity = tg;
   const rg = rimGlowAt(f);
-  mats.rim.envMapIntensity = L;
-  mats.rim.emissive.set(C.off);
+  mats.rim.emissive.set(C.orange); // the orange tunnel ring lands on the rim
   mats.rim.emissiveIntensity = rg;
   // opening pushes in while the tab is up
   const opened = f >= S.snap + 2 && f < S.collapse;
-  mats.opening.color.set(opened ? '#000000' : '#9a9a9a');
+  mats.opening.color.set(opened ? '#000000' : '#bdbdbd');
   mats.opening.metalness = opened ? 0 : 1;
 
   return (
     <group rotation={[0, canSpin(f), 0]}>
       <mesh material={mats.label} position={[0, (CAN.bodyBottom + CAN.bodyTop) / 2, 0]}>
-        <cylinderGeometry args={[1, 1, CAN.bodyTop - CAN.bodyBottom, 160, 1, true]} />
+        <cylinderGeometry args={[1, 1, CAN.bodyTop - CAN.bodyBottom, 192, 1, true]} />
       </mesh>
       <mesh geometry={geo.neck} material={mats.alu} />
       <mesh geometry={geo.bottom} material={mats.alu} />
       <mesh material={mats.rim} position={[0, CAN.rimY, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[CAN.rimR, CAN.rimTube, 24, 160]} />
+        <torusGeometry args={[CAN.rimR, CAN.rimTube, 32, 192]} />
       </mesh>
-      <mesh material={mats.lid} position={[0, (CAN.lidY + CAN.rimY) / 2, 0]}>
-        <cylinderGeometry args={[CAN.rimR, 0.85, CAN.rimY - CAN.lidY, 128, 1, true]} />
-      </mesh>
-      <mesh material={mats.lid} position={[0, CAN.lidY, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <circleGeometry args={[0.85, 128]} />
-      </mesh>
-      <mesh material={mats.lid} position={[0, CAN.lidY + 0.004, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[0.74, 0.012, 12, 128]} />
-      </mesh>
+      <mesh geometry={geo.lid} material={mats.lid} />
       <mesh geometry={geo.opening} material={mats.opening} position={[0, CAN.lidY + 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]} />
       <mesh material={mats.lid} position={[0, TAB_Y + 0.02, 0]}>
-        <cylinderGeometry args={[0.05, 0.055, 0.03, 32]} />
+        <cylinderGeometry args={[0.05, 0.058, 0.04, 32]} />
       </mesh>
       <group position={[0, TAB_Y, 0]} rotation={[tabLift(f), 0, 0]}>
         <mesh geometry={geo.tab} material={mats.tab} rotation={[-Math.PI / 2, 0, 0]} />
@@ -353,6 +417,8 @@ const Can: React.FC<{f: number; label: THREE.Texture; env: THREE.Texture}> = ({f
 export const Scene3D: React.FC<{width: number; height: number}> = ({width, height}) => {
   const f = useCurrentFrame();
   const env = useMemo(() => makeEnv(), []);
+  const heroEnv = useMemo(() => makeEnv(true), []);
+  const envNow = f >= S.collapse ? heroEnv : env;
   const [label, setLabel] = useState<THREE.Texture | null>(null);
   const [handle] = useState(() => delayRender('can label'));
   useEffect(() => {
@@ -363,9 +429,9 @@ export const Scene3D: React.FC<{width: number; height: number}> = ({width, heigh
   }, [handle]);
   return (
     <ThreeCanvas width={width} height={height} flat gl={{antialias: true, alpha: true}} style={{position: 'absolute', inset: 0}}>
-      <Rig f={f} env={env} />
+      <Rig f={f} env={envNow} />
       <Lights f={f} />
-      {label ? <Can f={f} label={label} env={env} /> : null}
+      {label ? <Can f={f} label={label} env={envNow} /> : null}
     </ThreeCanvas>
   );
 };

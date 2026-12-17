@@ -13,6 +13,7 @@ const BEZEL_OUT = DIAL_R + 26;
 const MID_R = (BEZEL_IN + BEZEL_OUT) / 2;
 const BEZEL_W = BEZEL_OUT - BEZEL_IN;
 const TICKS = 60;
+const GREY = '#3a3a3a';
 const b6 = S.swapTo2D + 30; // beat 6
 
 const polar = (deg: number, r: number) => {
@@ -136,24 +137,30 @@ export const Circle2D: React.FC = () => {
   if (f < S.speedo) {
     const secs = (f - S.swapTo2D) / 60;
     giant = secs.toFixed(2).padStart(5, '0');
-  } else if (f < S.limit) giant = String(Math.round(speedAt(f))).padStart(3, '0');
-  else giant = 'MAX';
+  }
+  // speedo: dial whips right on the limit hit so MAX reads whole on the left; recentres on the dive
+  const dialX =
+    470 * ramp(f, S.limit, S.limit + 7, 0, 1, snap) * (1 - ramp(f, S.dive, S.dive + 16, 0, 1, snap));
+  const maxPunch = 1.15 - 0.15 * ramp(f, S.limit, S.limit + 6, 0, 1, out);
 
   // tunnel rings
   const rings: {r: number; w: number; c: string; k: number}[] = [];
   if (f >= S.dive) {
-    const farVis = lerp(1, 16, ramp(f, S.dive, S.dive + 24, 0, 1, (x) => x));
+    const farVis = lerp(1, 34, ramp(f, S.dive, S.dive + 24, 0, 1, (x) => x));
     const kMin = Math.max(1, Math.ceil((travel + near - 1) / SP));
-    for (let k = kMin; k < kMin + 40; k++) {
+    const goBeat = f >= S.words[3] && col === 0; // GO: rings drop to grey so the orange word owns it
+    for (let k = kMin; k < kMin + 90; k++) {
       const z = ringScreen(f, k);
       if (z <= near || z > farVis) continue;
       const r = MID_R / z;
       const w = BEZEL_W / z;
-      rings.push({r: lerp(r, RIM_PX, col), w: lerp(w, RIM_STROKE, col), c: k % 4 === 0 ? C.orange : C.off, k});
+      // rings are only ever orange or dark grey, never off-white, so the words stay readable
+      const c = col > 0 ? C.orange : goBeat ? GREY : k % 3 === 0 ? C.orange : GREY;
+      rings.push({r: lerp(r, RIM_PX, col), w: lerp(w, RIM_STROKE, col), c, k});
     }
   }
-  // draw orange first so the final collapsed ring reads off-white
-  rings.sort((a, b) => (a.c === b.c ? b.k - a.k : a.c === C.orange ? -1 : 1));
+  // far rings first, so nearer rings overlap them
+  rings.sort((a, b) => b.k - a.k);
 
   const showDial = z0 > near;
 
@@ -165,6 +172,23 @@ export const Circle2D: React.FC = () => {
         ))}
         {showDial && (
           <g transform={`scale(${s0})`}>
+            {/* MAX: screen-left, clear of the shifted dial, flies off with the dive */}
+            {limitHit && (
+              <text
+                x={0}
+                y={0}
+                textAnchor="middle"
+                dominantBaseline="central"
+                textLength={880}
+                lengthAdjust="spacingAndGlyphs"
+                transform={`translate(${-960 + 70 + 440} 0) scale(${maxPunch})`}
+                fill={C.off}
+                style={{fontFamily: FONT, fontSize: 700}}
+              >
+                MAX
+              </text>
+            )}
+            <g transform={`translate(${dialX} 0)`}>
             {/* giant cropped type behind the dial face */}
             <text
               x={0}
@@ -222,7 +246,7 @@ export const Circle2D: React.FC = () => {
               f >= S.speedo + 18 &&
               Array.from({length: 11}, (_, j) => {
                 const deg = -135 + j * 27;
-                const [x, y] = polar(deg, BEZEL_IN - 105);
+                const [x, y] = polar(deg, BEZEL_OUT + 44); // outside the bezel: needle never reaches
                 return (
                   <text
                     key={j}
@@ -245,6 +269,7 @@ export const Circle2D: React.FC = () => {
                 <circle r={7 * needleLen} fill={C.black} />
               </g>
             )}
+            </g>
           </g>
         )}
       </g>
