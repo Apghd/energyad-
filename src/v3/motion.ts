@@ -56,7 +56,7 @@ const heroPose = (f: number): Pose => {
 
 export const poseAt = (f: number): Pose => {
   if (f < V.throughO - 20) {
-    const w = ramp(f, V.whipUp, V.lift + 5, 0, 1, Easing.bezier(0.5, 0, 0.2, 1));
+    const w = ramp(f, V.whipUp, V.lift, 0, 1, Easing.bezier(0.5, 0, 0.3, 1));
     return w <= 0 ? wetPose(f) : blendPose(wetPose(f), tabPose(f), w);
   }
   if (f < V.push) return heroPose(f);
@@ -70,10 +70,11 @@ export const isWetLight = (f: number) => f < V.throughO - 20;
 export const wetMixAt = (f: number) => (isWetLight(f) ? 1 : ramp(f, V.push + 22, V.push + 52, 0, 1, smooth));
 
 // ---------------------------------------------------------------- can
-// tab: strains from 1.5s, snaps open on the crack (hard stop)
+// tab: starts lifting the moment the whip lands (1.3s), keeps rising, snaps open on the crack
 export const tabLiftAt = (f: number) => {
   if (f < V.lift || f >= V.throughO) return 0;
-  const strain = 7 * DEG * ramp(f, V.lift, V.crack - 3, 0, 1, Easing.bezier(0.4, 0, 0.9, 0.6));
+  const x = ramp(f, V.lift, V.crack - 3, 0, 1, (t) => t);
+  const strain = 24 * DEG * (0.45 * x + 0.55 * x * x);
   const snapT = ramp(f, V.crack - 3, V.crack + 1, 0, 1, Easing.bezier(0.2, 0.6, 0.3, 1));
   const over = Math.sin(ramp(f, V.crack, V.crack + 6, 0, 1) * Math.PI) * 4 * DEG;
   return lerp(strain, (TAB.liftDeg * Math.PI) / 180, snapT) + over;

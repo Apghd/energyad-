@@ -5,7 +5,7 @@ const s = (sec: number) => Math.round(sec * 60);
 export const V = {
   wet: s(0), // wet can close-up, light sweep, drops sliding
   whipUp: s(0.95), // whip up to the ring pull (overlaps the close-up)
-  lift: s(1.5), // tab starts to strain
+  lift: s(1.3), // whip lands on the lid; tab starts lifting straight away
   crack: s(2.0), // HARD STOP 1: tab snaps open
   burst: s(2.0), // liquid bursts out of the opening at the camera
   covered: s(2.6), // burst fills the frame (3D can hidden from here)

@@ -81,6 +81,14 @@ const tipDrop = (f: number, tp: (typeof TIPS)[number]) => {
   return {head: [a.x, a.y] as Pt, tail: [b.x, b.y] as Pt, w: tp.r * 260, front: Math.cos(tp.phi) > 0};
 };
 
+// a falling drop: round head, short soft motion streak behind it (never a spike)
+const RoundDrop: React.FC<{x: number; y: number; vx: number; vy: number; r: number}> = ({x, y, vx, vy, r}) => {
+  const sp = Math.hypot(vx, vy);
+  if (sp < 1e-3 || r < 0.5) return null;
+  const L = Math.max(0.6 * r, Math.min(2.0 * r, sp * 0.01));
+  return <Streak from={[x - (vx / sp) * L, y - (vy / sp) * L]} to={[x, y]} w={r * 2} tailW={r * 0.7} />;
+};
+
 // ice: bold angular off-white and grey shapes, thrown out of the splash
 const ICE = Array.from({length: 7}, (_, i) => {
   const n = 5 + (i % 2);
@@ -150,7 +158,7 @@ export const CrownBack: React.FC = () => {
       {TIPS.map((tp, i) => {
         const d = tipDrop(f, tp);
         if (!d || d.front) return null;
-        return <Streak key={i} from={d.tail} to={d.head} w={d.w} tailW={1} />;
+        return <RoundDrop key={i} x={d.head[0]} y={d.head[1]} vx={(d.head[0] - d.tail[0]) / 0.05} vy={(d.head[1] - d.tail[1]) / 0.05} r={d.w / 2} />;
       })}
     </svg>
   );
@@ -167,11 +175,11 @@ const SPIN_DROPS = Array.from({length: 40}, (_, i) => ({
 }));
 
 // the splash falling back: drops rain down past the can as it settles
-const RAIN = Array.from({length: 46}, (_, i) => ({
+const RAIN = Array.from({length: 22}, (_, i) => ({
   x: 260 + random(`rx${i}`) * 1400,
   t0: 11.15 + random(`rt${i}`) * 1.25,
   y0: -120 + random(`ry${i}`) * 420,
-  r: 5 + random(`rr${i}`) ** 2 * 15,
+  r: 6 + random(`rr${i}`) ** 1.6 * 20,
   v0: 150 + random(`rv${i}`) * 300,
 }));
 
@@ -192,7 +200,7 @@ export const CrownFront: React.FC = () => {
       {TIPS.map((tp, i) => {
         const d = tipDrop(f, tp);
         if (!d || !d.front) return null;
-        return <Streak key={i} from={d.tail} to={d.head} w={d.w} tailW={1} />;
+        return <RoundDrop key={i} x={d.head[0]} y={d.head[1]} vx={(d.head[0] - d.tail[0]) / 0.05} vy={(d.head[1] - d.tail[1]) / 0.05} r={d.w / 2} />;
       })}
       {RAIN.map((d, i) => {
         const tt = f / 60 - d.t0;
@@ -200,8 +208,7 @@ export const CrownFront: React.FC = () => {
         const y = d.y0 + d.v0 * tt + 1700 * tt * tt;
         if (y > 1200) return null;
         const vy = d.v0 + 3400 * tt;
-        const L = Math.min(160, vy * 0.03);
-        return <Streak key={`r${i}`} from={[d.x, y - L]} to={[d.x, y]} w={d.r * 2} tailW={1} />;
+        return <RoundDrop key={`r${i}`} x={d.x} y={y} vx={0} vy={vy} r={d.r} />;
       })}
       {SPIN_DROPS.map((d, i) => {
         const tt = (f - d.te) / 60;
@@ -211,8 +218,7 @@ export const CrownFront: React.FC = () => {
         const x = e.x + d.side * d.v * sp * tt;
         const y = e.y + d.up * tt + 900 * tt * tt;
         const vx = d.side * d.v * sp, vy = d.up + 1800 * tt;
-        const L = Math.hypot(vx, vy) * 0.035;
-        return <Streak key={`s${i}`} from={[x - (vx / Math.hypot(vx, vy)) * L, y - (vy / Math.hypot(vx, vy)) * L]} to={[x, y]} w={d.r * 2} tailW={1} />;
+        return <RoundDrop key={`s${i}`} x={x} y={y} vx={vx} vy={vy} r={d.r} />;
       })}
     </svg>
   );

@@ -17,11 +17,12 @@ const travelAt = (f: number) => {
 };
 
 // words: rush in from deep in the tunnel, ride a slow push while readable, then past the
-// lens in 5 frames. The next word is already on its way while the last one leaves.
+// then its letters split apart and fly off the sides of the frame (never past the lens).
+// The next word is already on its way while the last one leaves.
 const WORDS = ['TIRED.', 'LATE.', 'GO.'];
 const FAR_Z = 26;
 const HOLD = 28;
-const EXIT = 5;
+const EXIT = 13;
 const approach = (i: number) => (i === 0 ? V.dive + 6 : V.words[i - 1] + HOLD - 14);
 const wordZ = (f: number, i: number) => {
   const w = V.words[i];
@@ -31,7 +32,7 @@ const wordZ = (f: number, i: number) => {
   if (f < w + hold) return zh;
   if (i === 2) return 0.84;
   const k = (f - w - hold) / EXIT;
-  return k >= 1 ? 0 : 0.84 * Math.pow(0.06 / 0.84, k);
+  return k >= 1 ? 0 : 0.84 * Math.pow(0.76 / 0.84, k);
 };
 
 const RBUB = Array.from({length: 70}, (_, i) => ({
@@ -42,7 +43,7 @@ const RBUB = Array.from({length: 70}, (_, i) => ({
 }));
 
 // O of GO. (Anton metrics, measured): the inner slot opens into a circle past the frame
-const GF = 900;
+const GF = 570; // sized so GO. stays under 15% off-white
 const LS = 0.07 * GF;
 const ADV = {G: 0.4849 * GF, O: 0.4863 * GF, dot: 0.2285 * GF};
 const TOTAL_W = ADV.G + ADV.O + ADV.dot + 2 * LS;
@@ -102,29 +103,56 @@ export const Tunnel: React.FC = () => {
     if (f < approach(i) || wordZ(f, i) <= 0) continue;
     if (f >= V.words[i] + HOLD + EXIT) continue;
     const z = wordZ(f, i);
+    // exit: 0 while it holds, then 0..1; letters accelerate outwards, left half left, right half right
+    const k = ramp(f, V.words[i] + HOLD, V.words[i] + HOLD + EXIT, 0, 1, (x) => x);
+    const letters = WORDS[i].split('');
+    const n = letters.length;
     words.push(
       <div key={i} style={{position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-        fontFamily: FONT, fontSize: 540, lineHeight: 0.8, letterSpacing: '0.07em', paddingLeft: '0.07em', color: C.off,
+        fontFamily: FONT, fontSize: 360, lineHeight: 0.8, letterSpacing: '0.07em', paddingLeft: '0.07em', color: C.off,
         transform: `scale(${1 / z})`}}>
-        {WORDS[i]}
+        {letters.map((ch, j) => {
+          const c = j - (n - 1) / 2;
+          const side = c < 0 ? -1 : c > 0 ? 1 : j % 2 ? 1 : -1;
+          const reach = 0.75 + 0.25 * Math.min(1, Math.abs(c) / ((n - 1) / 2));
+          const dx = (side * reach * 1500 * Math.pow(k, 1.7)) * z; // screen px -> word px
+          const dy = (c * 0.6 - 0.3) * 40 * Math.pow(k, 1.7) * z;
+          return (
+            <span key={j} style={{display: 'inline-block', transform: `translate(${dx}px, ${dy}px) rotate(${side * 6 * Math.pow(k, 1.5)}deg)`}}>{ch}</span>
+          );
+        })}
       </div>,
     );
   }
   let go: React.ReactNode = null;
+  let portal: React.ReactNode = null;
   if (f >= approach(2)) {
     const z = wordZ(f, 2);
     const ft = ramp(f, V.throughO, FLY_END, 0, 1, (x) => x * x);
     const rin = 1250;
     const cx = lerp(O_CX, 960, ft);
     const inHw = geo(O_IN.hw, rin, ft), inHh = geo(O_IN.hh, rin, ft);
-    const outHw = lerp(O_OUT.hw - O_IN.hw, 40, ft) + inHw;
-    const outHh = lerp(O_OUT.hh - O_IN.hh, 40, ft) + inHh;
-    const fly = inHw / O_IN.hw;
+    const thin = 1 - Math.pow(1 - ft, 3); // the O's wall thins fast as it opens (keeps off-white low)
+    const outHw = lerp(O_OUT.hw - O_IN.hw, 24, thin) + inHw;
+    const outHh = lerp(O_OUT.hh - O_IN.hh, 24, thin) + inHh;
+    const push = Math.max(0, outHw - O_OUT.hw);
+    // the hero scene is seen only through the O: black outside it while we fly in
+    if (f >= V.throughO)
+      portal = (
+        <svg width={1920} height={1080} style={{position: 'absolute', inset: 0}}>
+          <g transform={`translate(960 540) scale(${1 / z}) translate(-960 -540)`}>
+            <path d={`M-4000,-4000H6000V6000H-4000Z` + stadium(cx, 540, inHw, inHh)} fill="#000" fillRule="evenodd" />
+          </g>
+        </svg>
+      );
     go = (
       <svg width={1920} height={1080} style={{position: 'absolute', inset: 0}}>
         <g transform={`translate(960 540) scale(${1 / z}) translate(-960 -540)`}>
-          <g transform={`translate(${cx} 540) scale(${fly}) translate(${-O_CX} -540)`}>
+          {/* G and . split off the sides as the O opens (they stay ahead of its wall) */}
+          <g transform={`translate(${cx - O_CX - push - 1100 * Math.pow(ft, 1.5)} 0)`}>
             <text x={X0} y={BASE} fill={C.off} style={{fontFamily: FONT, fontSize: GF}}>G</text>
+          </g>
+          <g transform={`translate(${cx - O_CX + push + 1100 * Math.pow(ft, 1.5)} 0)`}>
             <text x={O_PEN + ADV.O + LS} y={BASE} fill={C.off} style={{fontFamily: FONT, fontSize: GF}}>.</text>
           </g>
           <path d={stadium(cx, 540, outHw, outHh) + stadium(cx, 540, inHw, inHh)} fill={C.off} fillRule="evenodd" />
@@ -135,6 +163,7 @@ export const Tunnel: React.FC = () => {
   // during the fly-through, the rings that are still between us and the O keep rushing past
   return (
     <>
+      {portal}
       <svg width={1920} height={1080} style={{position: 'absolute', inset: 0}}>
         {rings}
         {bubbles}

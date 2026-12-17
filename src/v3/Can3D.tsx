@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import {FONT, fontReady} from '../font';
 import {CAN, FOV, TAB_Y} from '../geo';
 import {lidProfile, makeBrush, makeEnv, makeLabel, openingGeometry, tabGeometry} from '../three/Scene3D';
-import {lerp} from '../timing';
+import {lerp, ramp} from '../timing';
 import {CAN_PIVOT, canYAt, heroRotAt, isWetLight, poseAt, spinAt, tabLiftAt, tiltAt, UP, wetMixAt} from './motion';
 import {V} from './timeline';
 
@@ -14,6 +14,9 @@ import {V} from './timeline';
 // (label pixels; filled in when the label is painted).
 type Rect = {x0: number; x1: number; y0: number; y1: number};
 const CLEAR: Rect[] = [];
+// the LAP logo block: no mist on the letters, no drops on the letters, no big drops at all
+const LAPR: Rect = {x0: 0, x1: 0, y0: 0, y1: 0};
+const LAP_BIG = 0.02; // largest drop radius allowed inside the LAP block
 const textBands = (g: CanvasRenderingContext2D, cw: number, ch: number) => {
   const u = cw / 2048;
   g.font = `400px ${FONT}`;
@@ -27,11 +30,25 @@ const textBands = (g: CanvasRenderingContext2D, cw: number, ch: number) => {
   g.font = `${58 * u}px ${FONT}`;
   const boW = g.measureText('BLOOD ORANGE ENERGY').width;
   const pad = 26 * u;
+  const lapW = (88 / 360) * cw;
+  Object.assign(LAPR, {x0: cw / 2 - lapW / 2 - pad, x1: cw / 2 + lapW / 2 + pad, y0: midY - (capH * 1.75) / 2 - pad, y1: midY + (capH * 1.75) / 2 + pad});
   CLEAR.length = 0;
   CLEAR.push({x0: cw / 2 - goW / 2 - pad, x1: cw / 2 + goW / 2 + pad, y0: goBase - 56 * u * 0.8 - pad, y1: goBase + pad});
   CLEAR.push({x0: cw / 2 - boW / 2 - pad, x1: cw / 2 + boW / 2 + pad, y0: ch - 70 * u - 58 * u * 0.8 - pad, y1: ch - 70 * u + pad});
 };
-const inClear = (x: number, y: number, r = 0) => CLEAR.some((c) => x > c.x0 - r && x < c.x1 + r && y > c.y0 - r && y < c.y1 + r);
+const inRect = (c: Rect, x: number, y: number, r = 0) => x > c.x0 - r && x < c.x1 + r && y > c.y0 - r && y < c.y1 + r;
+const inClear = (x: number, y: number, r = 0) => CLEAR.some((c) => inRect(c, x, y, r));
+// any dark (printed) pixel under a circle: centre + two rings of samples
+const onPrint = (img: Uint8ClampedArray, cw: number, ch: number, x: number, y: number, r: number) => {
+  const at = (px: number, py: number) => {
+    const i = (Math.min(ch - 1, Math.max(0, Math.floor(py))) * cw + ((Math.floor(px) % cw) + cw) % cw) * 4;
+    return img[i] < 140;
+  };
+  if (at(x, y)) return true;
+  for (const k of [0.6, 1.0])
+    for (let a = 0; a < 16; a++) if (at(x + Math.cos((a / 16) * Math.PI * 2) * r * k, y + Math.sin((a / 16) * Math.PI * 2) * r * k)) return true;
+  return false;
+};
 
 // ------------------------------------------------------------------ condensation
 // Seeded droplet field over the label. Sizes follow a rough power law: lots of small
@@ -59,14 +76,33 @@ const DROPS: Drop[] = (() => {
     grid.set(k, [...(grid.get(k) ?? []), d]);
   }
   // a few big drops that slide (in view of the close-up), each leaving a wet trail
+  // (kept outside the LAP block's arc, +-0.77 rad, so no big drop ever crosses the logo)
   const sliders: [number, number, number, number][] = [
-    [-0.42, 3.45, 0.075, 0.55], [-0.1, 3.7, 0.06, 0.4], [0.18, 3.3, 0.08, 0.7], [-0.62, 3.0, 0.065, 0.45], [0.38, 3.9, 0.07, 0.5],
+    [0.9, 3.45, 0.075, 0.55], [1.04, 3.7, 0.06, 0.4], [1.16, 3.3, 0.07, 0.7], [-0.92, 3.0, 0.065, 0.45], [-1.05, 3.9, 0.07, 0.5],
   ];
   for (const [th, y, r, v] of sliders) out.push({th: (th + Math.PI * 2) % (Math.PI * 2), y, r, el: 1.55, slide: {v, t0: 0}});
   // hero sliders: on the front of the can in the hero shot, they run down and off the
   // bottom of the label before the push, so the loop frame is untouched
-  const hero: [number, number, number, number][] = [[-0.5, 4.4, 0.07, 0], [0.42, 4.25, 0.06, 0.4], [-0.22, 3.9, 0.075, 0.9], [0.62, 4.5, 0.065, 0.2]];
+  const hero: [number, number, number, number][] = [[-0.9, 4.4, 0.07, 0], [0.88, 4.25, 0.06, 0.4], [-1.02, 3.9, 0.075, 0.9], [1.0, 4.5, 0.065, 0.2]];
   for (const [th, y, r, d] of hero) out.push({th: (th + Math.PI * 2) % (Math.PI * 2), y, r, el: 1.5, slide: {v: -1, t0: d}});
+  return out;
+})();
+
+// condensation on the lid top (ring-pull close-up): small dark beads, kept off the tab
+// and the opening so the ring pull reads cleanly
+const LID_DROPS: {x: number; z: number; r: number}[] = (() => {
+  const out: {x: number; z: number; r: number}[] = [];
+  for (let i = 0; out.length < 140 && i < 6000; i++) {
+    const a = random(`la${i}`) * Math.PI * 2;
+    const rr = Math.sqrt(lerp(0.02, 0.43, random(`lr${i}`)));
+    const x = Math.sin(a) * rr, z = Math.cos(a) * rr;
+    const u = random(`ls${i}`);
+    const r = u < 0.75 ? lerp(0.006, 0.013, random(`lz${i}`)) : lerp(0.014, 0.026, random(`lz${i}`));
+    if (Math.abs(x) < 0.3 + r && z > -0.76 && z < 0.7) continue; // tab + opening
+    if (rr + r > 0.68) continue;
+    if (out.some((d) => Math.hypot(d.x - x, d.z - z) < (d.r + r) * 1.6)) continue;
+    out.push({x, z, r});
+  }
   return out;
 })();
 
@@ -89,11 +125,13 @@ const slideY = (d: Drop, f: number) => {
 const paintMist = (g: CanvasRenderingContext2D, cw: number, ch: number) => {
   textBands(g, cw, ch);
   const pxPerUnit = cw / (Math.PI * 2);
+  const img = g.getImageData(0, 0, cw, ch).data;
   for (let i = 0; i < 26000; i++) {
     const x = random(`mx${i}`) * cw;
     const y = random(`my${i}`) * ch;
     const r = lerp(1.2, 4.2, random(`mr${i}`) ** 2) * (cw / 4096);
     if (inClear(x, y, r)) continue;
+    if (inRect(LAPR, x, y, r) && onPrint(img, cw, ch, x, y, r * 1.5)) continue;
     // multiply: darkens orange, leaves black black; screen: speck lifts both a little
     g.globalCompositeOperation = 'multiply';
     g.fillStyle = '#d8c2b8';
@@ -227,6 +265,17 @@ const Droplets: React.FC<{f: number; env: THREE.Texture; rot: number; label: THR
   mat.envMapIntensity = 1.6;
   mat.envMapRotation.set(0, rot, 0);
   const cw = (label.image as HTMLCanvasElement).width;
+  const banned = useMemo(() => {
+    const cv = label.image as HTMLCanvasElement;
+    const img = cv.getContext('2d')!.getImageData(0, 0, cv.width, cv.height).data;
+    return DROPS.map((d) => {
+      if (d.slide) return false;
+      const px = dropPx(d, d.y, cv.width);
+      const rPx = d.r * (cv.width / (Math.PI * 2));
+      if (!inRect(LAPR, px.x, px.y, rPx)) return false;
+      return d.r > LAP_BIG || onPrint(img, cv.width, cv.height, px.x, px.y, rPx * 1.35);
+    });
+  }, [label]);
   const mesh = useMemo(() => {
     const im = new THREE.InstancedMesh(geo, mat, DROPS.length);
     printUnder(label).forEach((c, i) => im.setColorAt(i, c));
@@ -240,7 +289,7 @@ const Droplets: React.FC<{f: number; env: THREE.Texture; rot: number; label: THR
     const px = dropPx(d, y, cw);
     const rPx = d.r * (cw / (Math.PI * 2));
     const heroSlider = d.slide !== undefined && d.slide.v < 0;
-    const shown = y > CAN.bodyBottom + 0.05 && !inClear(px.x, px.y, rPx) && (d.slide ? (heroSlider ? f >= V.throughO && f < V.push : sliderScale > 0) : true);
+    const shown = y > CAN.bodyBottom + 0.05 && !banned[i] && !inClear(px.x, px.y, rPx) && !(d.slide && inRect(LAPR, px.x, px.y, rPx)) && (d.slide ? (heroSlider ? f >= V.throughO && f < V.push : sliderScale > 0) : true);
     q.setFromAxisAngle(UP, d.th);
     m.compose(
       new THREE.Vector3(Math.sin(d.th) * 1.0, y, Math.cos(d.th) * 1.0),
@@ -253,8 +302,29 @@ const Droplets: React.FC<{f: number; env: THREE.Texture; rot: number; label: THR
   return <primitive object={mesh} />;
 };
 
-const Can: React.FC<{f: number; label: THREE.Texture; env: THREE.Texture; rot: number; labelEnv: number}> = ({
-  f, label, env, rot, labelEnv,
+const LidDrops: React.FC<{env: THREE.Texture; rot: number}> = ({env, rot}) => {
+  const geo = useMemo(() => new THREE.SphereGeometry(1, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), []);
+  const mat = useMemo(
+    () => new THREE.MeshPhysicalMaterial({color: '#0a0a0a', metalness: 0, roughness: 0.03, clearcoat: 1, clearcoatRoughness: 0, specularIntensity: 1, ior: 1.33}),
+    [],
+  );
+  mat.envMap = env;
+  mat.envMapIntensity = 1.4;
+  mat.envMapRotation.set(0, rot, 0);
+  const mesh = useMemo(() => {
+    const im = new THREE.InstancedMesh(geo, mat, LID_DROPS.length);
+    const m = new THREE.Matrix4();
+    LID_DROPS.forEach((d, i) => {
+      m.compose(new THREE.Vector3(d.x, CAN.lidY + 0.001, d.z), new THREE.Quaternion(), new THREE.Vector3(d.r, d.r * 0.55, d.r));
+      im.setMatrixAt(i, m);
+    });
+    return im;
+  }, [geo, mat]);
+  return <primitive object={mesh} />;
+};
+
+const Can: React.FC<{f: number; label: THREE.Texture; env: THREE.Texture; rot: number; labelEnv: number; metalEnv: THREE.Texture; metalRot: number}> = ({
+  f, label, env, rot, labelEnv, metalEnv, metalRot,
 }) => {
   const geo = useMemo(
     () => ({
@@ -290,18 +360,17 @@ const Can: React.FC<{f: number; label: THREE.Texture; env: THREE.Texture; rot: n
         map: label, emissiveMap: label, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 1,
         metalness: 0, roughness: 0.5, clearcoat: 1, clearcoatRoughness: 0.16,
       }),
-      opening: new THREE.MeshStandardMaterial({color: '#bdbdbd', metalness: 1, roughness: 0.35}),
+      opening: new THREE.MeshStandardMaterial({color: '#000000', metalness: 0, roughness: 1, envMapIntensity: 0}),
     }),
     [label, brush, straight],
   );
   for (const m of Object.values(mats)) {
-    m.envMap = env;
-    m.envMapRotation.set(0, rot, 0);
+    m.envMap = m === mats.label ? env : metalEnv;
+    m.envMapRotation.set(0, m === mats.label ? rot : metalRot, 0);
   }
   mats.label.envMapIntensity = labelEnv;
   const opened = f >= V.crack - 2 && f < V.throughO;
-  mats.opening.color.set(opened ? '#000000' : '#bdbdbd');
-  mats.opening.metalness = opened ? 0 : 1;
+  mats.opening.envMapIntensity = 0;
   const tilt = tiltAt(f);
   return (
     <group position={[0, canYAt(f) + CAN_PIVOT, 0]} rotation={[0, 0, tilt]}>
@@ -316,7 +385,8 @@ const Can: React.FC<{f: number; label: THREE.Texture; env: THREE.Texture; rot: n
           <torusGeometry args={[CAN.rimR, CAN.rimTube, 32, 192]} />
         </mesh>
         <mesh geometry={geo.lid} material={mats.lid} />
-        <mesh geometry={geo.opening} material={mats.opening} position={[0, CAN.lidY + 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]} />
+        {opened ? <mesh geometry={geo.opening} material={mats.opening} position={[0, CAN.lidY + 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]} /> : null}
+        {f >= V.whipUp - 10 && f < V.throughO ? <LidDrops env={metalEnv} rot={metalRot} /> : null}
         <mesh material={mats.lid} position={[0, TAB_Y + 0.02, 0]}>
           <cylinderGeometry args={[0.05, 0.058, 0.04, 32]} />
         </mesh>
@@ -340,6 +410,8 @@ const blendEnv = (a: THREE.DataTexture, b: THREE.DataTexture, k: number) => {
 };
 
 // the light sweep over the wet label: slow, continuous; loops (frame 960 == frame 0)
+const RING_SWEEP = [0.3, 3.48]; // strip crosses the lid right->left between ~1.3s and ~2.1s
+const smooth01 = (x: number) => x * x * (3 - 2 * x);
 const wetRot = (f: number) => -1.25 + 0.012 * (f >= V.push ? f - V.end : f);
 
 export const Can3D: React.FC<{width: number; height: number}> = ({width, height}) => {
@@ -350,6 +422,13 @@ export const Can3D: React.FC<{width: number; height: number}> = ({width, height}
   const blended = useMemo(() => (k > 0 && k < 1 ? blendEnv(heroEnv, wetEnv, k) : null), [k, heroEnv, wetEnv]);
   useEffect(() => () => blended?.dispose(), [blended]);
   const env = k >= 1 ? wetEnv : k <= 0 ? heroEnv : blended!;
+  // ring pull: the near-black brushed metal of the earlier ring pull (one narrow hot strip),
+  // faded in on the whip so the neck doesn't pop
+  const ringEnv = useMemo(() => makeEnv(false), []);
+  const km = isWetLight(f) ? Math.round(ramp(f, V.whipUp - 6, V.lift - 6, 0, 1, smooth01) * 24) / 24 : 0;
+  const mBlend = useMemo(() => (km > 0 && km < 1 ? blendEnv(env as THREE.DataTexture, ringEnv, km) : null), [km, env, ringEnv]);
+  useEffect(() => () => mBlend?.dispose(), [mBlend]);
+  const metalEnv = km >= 1 ? ringEnv : km <= 0 ? env : mBlend!;
   const [label, setLabel] = useState<THREE.Texture | null>(null);
   const [handle] = useState(() => delayRender('v3 label'));
   useEffect(() => {
@@ -362,6 +441,8 @@ export const Can3D: React.FC<{width: number; height: number}> = ({width, height}
   const w = wetMixAt(f);
   const rot = isWetLight(f) ? wetRot(f) : lerp(heroRotAt(f), wetRot(f), w);
   const H = 1 - w;
+  // one light sweep across the lid: the strip crosses the lid through the lift
+  const metalRot = isWetLight(f) ? lerp(rot, RING_SWEEP[0] + (RING_SWEEP[1] - RING_SWEEP[0]) * ramp(f, V.whipUp, V.crack + 20, 0, 1, (x) => x), km) : rot;
   return (
     <ThreeCanvas
       width={width}
@@ -377,14 +458,14 @@ export const Can3D: React.FC<{width: number; height: number}> = ({width, height}
     >
       <Rig f={f} />
       {/* wet close-up lights */}
-      <directionalLight position={[6, 3, -2]} intensity={2.5 * w} />
-      <directionalLight position={[-3, 6, 4]} intensity={0.6 * w} />
+      <directionalLight position={[6, 3, -2]} intensity={2.5 * w * (1 - km)} />
+      <directionalLight position={[-3, 6, 4]} intensity={0.6 * w * (1 - km)} />
       {/* hero: rim lights pulled down so the can's edges don't blow out against the off-white LAP */}
       <directionalLight position={[-7, -3.9, -6.75]} intensity={2.6 * H} />
       <directionalLight position={[7, -3.9, -6.75]} intensity={2.6 * H} />
       <directionalLight position={[0, 10, 2]} intensity={1.0 * H} />
       <directionalLight position={[Math.sin(heroRotAt(f) * 2 - 1.6) * 8, 6, Math.cos(heroRotAt(f) * 2 - 1.6) * 8]} intensity={1.1 * H} />
-      {label ? <Can f={f} label={label} env={env} rot={rot} labelEnv={0.6 * w} /> : null}
+      {label ? <Can f={f} label={label} env={env} rot={rot} labelEnv={0.6 * w} metalEnv={metalEnv} metalRot={metalRot} /> : null}
     </ThreeCanvas>
   );
 };
