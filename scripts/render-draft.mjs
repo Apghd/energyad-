@@ -21,7 +21,7 @@ let t = Date.now();
 await renderFrames({
   composition, serveUrl, browserExecutable, chromiumOptions,
   outputDir: framesDir, imageFormat: 'jpeg', jpegQuality: 92, scale: 1,
-  everyNthFrame: 2, concurrency: 3,
+  everyNthFrame: 2, concurrency: 1, // >1 tab tears frames: tabs share SwiftShader
   imageSequencePattern: 'f-[frame].[ext]',
   onStart: () => {},
   onFrameUpdate: (n) => { if (n % 40 === 0) console.log(`frames ${n}/480 ${((Date.now() - t) / 1000).toFixed(0)}s`); },
