@@ -6,7 +6,7 @@ import {Scene3D} from './three/Scene3D';
 import {C, S} from './timing';
 import {BackLap, GoAgain, TunnelWords} from './Type';
 
-export const LapAd: React.FC = () => {
+export const LapAd: React.FC<{audio?: boolean}> = ({audio = true}) => {
   const f = useCurrentFrame();
   const {width, height} = useVideoConfig();
   const show3D = f < S.swapTo2D || f >= S.collapse;
@@ -19,7 +19,7 @@ export const LapAd: React.FC = () => {
       <GoAgain />
 
       {/* one premixed, limited master (scripts/make-audio.mjs): peak -1.5 dBFS */}
-      <Audio src={staticFile('audio/mix.wav')} />
+      {audio && <Audio src={staticFile('audio/mix.wav')} />}
     </AbsoluteFill>
   );
 };

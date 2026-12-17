@@ -22,11 +22,13 @@ if (process.env.LAP_CHROME) browserExecutable = process.env.LAP_CHROME;
 
 const serveUrl = await bundle({entryPoint: path.resolve('src/index.ts')});
 const chromiumOptions = {gl: 'swangle'};
-const composition = await selectComposition({serveUrl, id: 'LapAd', browserExecutable, chromiumOptions});
-fs.mkdirSync('out/stills', {recursive: true});
+const compId = process.env.LAP_COMP ?? 'LapAd';
+const outDir = process.env.LAP_OUT ?? 'out/stills';
+const composition = await selectComposition({serveUrl, id: compId, browserExecutable, chromiumOptions});
+fs.mkdirSync(outDir, {recursive: true});
 for (const [frame, name] of list) {
   const t = Date.now();
-  const output = `out/stills/${name}.png`;
+  const output = `${outDir}/${name}.png`;
   await renderStill({composition, serveUrl, frame, output, browserExecutable, chromiumOptions, imageFormat: 'png'});
   console.log(`frame ${frame} -> ${output} (${((Date.now() - t) / 1000).toFixed(1)}s)`);
 }

@@ -31,7 +31,7 @@ const circlePts = (cx: number, cy: number, r: number, n = 96) =>
     return [cx + Math.cos(a) * r, cy + Math.sin(a) * r] as [number, number];
   });
 
-const tabGeometry = () => {
+export const tabGeometry = () => {
   const pts = hull([
     ...circlePts(0, TAB.holeY, TAB.ringOut),
     ...circlePts(0, TAB.noseY, TAB.noseR),
@@ -54,7 +54,7 @@ const tabGeometry = () => {
 
 // Average normals of all vertices sharing a position (ignores uv seams), so the rounded
 // bevel shades smoothly instead of as facets. Flat caps keep (0,0,±1) away from the edge.
-const smoothNormals = (g: THREE.BufferGeometry) => {
+export const smoothNormals = (g: THREE.BufferGeometry) => {
   const pos = g.getAttribute('position');
   g.computeVertexNormals();
   const nor = g.getAttribute('normal');
@@ -80,14 +80,14 @@ const smoothNormals = (g: THREE.BufferGeometry) => {
   return g;
 };
 
-const openingGeometry = () => {
+export const openingGeometry = () => {
   const pts = hull([...circlePts(0, -0.26, 0.11), ...circlePts(0, -0.52, 0.18)]);
   return new THREE.ShapeGeometry(new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y))));
 };
 
 // Studio environment: black with one tall softbox strip + faint top light.
 // Rotating it (scene.environmentRotation) sweeps the highlight over the metal.
-const makeEnv = (hero = false) => {
+export const makeEnv = (hero = false) => {
   const w = 1024, h = 512;
   const data = new Float32Array(w * h * 4);
   for (let y = 0; y < h; y++) {
@@ -128,7 +128,7 @@ const makeEnv = (hero = false) => {
 
 // Fine brushing: random per-line height. `along` = lines vary along v (concentric on a lathe)
 // or along u (straight, for the tab).
-const makeBrush = (along: 'u' | 'v', n = 4096) => {
+export const makeBrush = (along: 'u' | 'v', n = 4096) => {
   const w = along === 'u' ? n : 4;
   const h = along === 'u' ? 4 : n;
   const d = new Uint8Array(w * h * 4);
@@ -164,9 +164,10 @@ const blendEnv = (a: THREE.DataTexture, b: THREE.DataTexture, k: number) => {
 };
 
 const LABEL_W = 2048;
-const LABEL_H = Math.round((LABEL_W * (CAN.bodyTop - CAN.bodyBottom)) / (2 * Math.PI)); // square texels
-const makeLabel = () => {
-  const cw = LABEL_W, ch = LABEL_H;
+export const makeLabel = (opts: {w?: number; bottom?: string; bottomPx?: number; decorate?: (g: CanvasRenderingContext2D, cw: number, ch: number) => void} = {}) => {
+  const cw = opts.w ?? LABEL_W;
+  const ch = Math.round((cw * (CAN.bodyTop - CAN.bodyBottom)) / (2 * Math.PI)); // square texels
+  const u = cw / 2048; // all layout below was authored at 2048 wide
   const cv = document.createElement('canvas');
   cv.width = cw;
   cv.height = ch;
@@ -191,11 +192,11 @@ const makeLabel = () => {
   g.fillText('LAP', 0, 0);
   g.restore();
   // small copy, still inside the front arc
-  g.font = `56px ${FONT}`;
-  g.fillText('GO AGAIN.', cw / 2, midY - (capH * stretch) / 2 - 50);
-  g.font = `40px ${FONT}`;
-  g.fillText('ENERGY  ·  250ML', cw / 2, ch - 70);
-  g.fillRect(cw / 2 - targetW / 2, ch - 140, targetW, 8);
+  g.font = `${56 * u}px ${FONT}`;
+  g.fillText('GO AGAIN.', cw / 2, midY - (capH * stretch) / 2 - 50 * u);
+  g.font = `${(opts.bottomPx ?? 40) * u}px ${FONT}`;
+  g.fillText(opts.bottom ?? 'ENERGY  ·  250ML', cw / 2, ch - 70 * u);
+  g.fillRect(cw / 2 - targetW / 2, ch - 140 * u, targetW, 8 * u);
   // BACK (canvas edges = u 0.5 = facing away): giant vertical GO AGAIN., wrapped across the seam
   g.save();
   g.font = `400px ${FONT}`;
@@ -213,13 +214,14 @@ const makeLabel = () => {
   }
   g.restore();
   // SIDES (+-90deg): the one circle, big black rings, so the spin never shows plain orange
-  g.lineWidth = 46;
+  g.lineWidth = 46 * u;
   g.strokeStyle = C.black;
   for (const x of [cw / 4, (3 * cw) / 4]) {
     g.beginPath();
-    g.arc(x, ch * 0.5, 175, 0, Math.PI * 2);
+    g.arc(x, ch * 0.5, 175 * u, 0, Math.PI * 2);
     g.stroke();
   }
+  opts.decorate?.(g, cw, ch);
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = THREE.RepeatWrapping;
@@ -229,7 +231,7 @@ const makeLabel = () => {
 };
 
 // ---------------------------------------------------------------- timeline
-const LIFT = (TAB.liftDeg * Math.PI) / 180;
+export const LIFT = (TAB.liftDeg * Math.PI) / 180;
 
 export const tabLift = (f: number) => {
   if (f < S.snap || f >= S.collapse) return 0; // closed can before the snap and for the hero
@@ -263,7 +265,7 @@ const pose0 = (dist: number) => ({
 });
 
 // Ring-face centre / normal / rivet->hole direction once the tab is lifted by `a`.
-const liftedFrame = (a: number) => {
+export const liftedFrame = (a: number) => {
   const axis = new THREE.Vector3(1, 0, 0);
   const pivot = new THREE.Vector3(0, TAB_Y, 0);
   const local = new THREE.Vector3(0, TAB.depth + TAB.bevel, -TAB.holeY);
@@ -276,7 +278,7 @@ const liftedFrame = (a: number) => {
 const HERO_TILT = (22 * Math.PI) / 180;
 const HERO_DIST = 10.9;
 const HERO_TARGET = new THREE.Vector3(0, 2.5, 0);
-const HERO = {
+export const HERO = {
   pos: HERO_TARGET.clone().add(new THREE.Vector3(0, Math.sin(HERO_TILT), Math.cos(HERO_TILT)).multiplyScalar(HERO_DIST)),
   target: HERO_TARGET,
 };
@@ -383,7 +385,7 @@ const Rig: React.FC<{f: number; env: THREE.Texture}> = ({f, env}) => {
 
 // Lid profile (r, y): flat panel -> groove -> countersink -> chuck wall that runs
 // straight up into the rim curl, so there is no gap between lid and rim.
-const lidProfile = () => {
+export const lidProfile = () => {
   const L = CAN.lidY, R = CAN.rimY, rIn = CAN.rimR - CAN.rimTube * 0.6;
   const pts: [number, number][] = [
     [0.0, L], [0.69, L], [0.705, L - 0.008], [0.735, L - 0.008], [0.75, L],
