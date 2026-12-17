@@ -429,8 +429,22 @@ export const Scene3D: React.FC<{width: number; height: number}> = ({width, heigh
       continueRender(handle);
     });
   }, [handle]);
+  // Hold the render until the GL canvas has been created AND sized, otherwise the first
+  // frame a render tab captures can be a mis-scaled buffer (seen as a torn double image).
+  const [glHandle] = useState(() => delayRender('webgl canvas sized'));
   return (
-    <ThreeCanvas width={width} height={height} flat gl={{antialias: true, alpha: true}} style={{position: 'absolute', inset: 0}}>
+    <ThreeCanvas
+      width={width}
+      height={height}
+      flat
+      gl={{antialias: true, alpha: true}}
+      style={{position: 'absolute', inset: 0}}
+      onCreated={(state) => {
+        const {width: w, height: h} = state.size;
+        state.gl.setSize(w, h, false);
+        requestAnimationFrame(() => requestAnimationFrame(() => continueRender(glHandle)));
+      }}
+    >
       <Rig f={f} env={envNow} />
       <Lights f={f} />
       {label ? <Can f={f} label={label} env={envNow} /> : null}
