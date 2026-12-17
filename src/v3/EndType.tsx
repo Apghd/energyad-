@@ -7,7 +7,7 @@ import {V} from './timeline';
 // End frame: giant cropped LAP behind the can, "Go again." bottom-left,
 // "Blood orange energy." bottom-right. Text holds ride a slow push-in (never frozen).
 const LAP_BASE = 800;
-const drift = (f: number, from: number) => 1 + 0.018 * Math.max(0, (f - from) / 60);
+const drift = (f: number, from: number) => 1 + 0.045 * Math.max(0, (f - from) / 60);
 
 export const BackLap: React.FC = () => {
   const f = useCurrentFrame();

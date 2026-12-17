@@ -24,6 +24,15 @@ export const RemotionRoot: React.FC = () => (
     defaultProps={{start: 600}}
   />
   <Composition
+    id="BlurV3"
+    component={SmoothTest}
+    durationInFrames={TOTAL * SUB}
+    fps={FPS * SUB}
+    width={1920}
+    height={1080}
+    defaultProps={{start: 0, comp: 'v3'}}
+  />
+  <Composition
     id="LapV3"
     component={LapV3}
     durationInFrames={TOTAL}
