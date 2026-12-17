@@ -49,6 +49,34 @@ const tabGeometry = () => {
     bevelSegments: 6,
     curveSegments: 96,
   });
+  return smoothNormals(g);
+};
+
+// Average normals of all vertices sharing a position (ignores uv seams), so the rounded
+// bevel shades smoothly instead of as facets. Flat caps keep (0,0,±1) away from the edge.
+const smoothNormals = (g: THREE.BufferGeometry) => {
+  const pos = g.getAttribute('position');
+  g.computeVertexNormals();
+  const nor = g.getAttribute('normal');
+  const key = (i: number) =>
+    `${Math.round(pos.getX(i) * 1e4)},${Math.round(pos.getY(i) * 1e4)},${Math.round(pos.getZ(i) * 1e4)}`;
+  const acc = new Map<string, THREE.Vector3>();
+  const n = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    n.fromBufferAttribute(nor, i);
+    const k = key(i);
+    const a = acc.get(k);
+    if (a) a.add(n);
+    else acc.set(k, n.clone());
+  }
+  for (let i = 0; i < pos.count; i++) {
+    const a = acc.get(key(i))!.clone().normalize();
+    // keep the flat caps flat: only smooth where the face normal is not already the cap normal
+    n.fromBufferAttribute(nor, i);
+    if (Math.abs(n.z) > 0.999 && Math.abs(a.z) > 0.9) continue;
+    nor.setXYZ(i, a.x, a.y, a.z);
+  }
+  nor.needsUpdate = true;
   return g;
 };
 
@@ -70,7 +98,13 @@ const makeEnv = (hero = false) => {
       // one narrow, hot strip; everything else almost black
       const strip = !hero && dLon < 0.028 && lat > -0.3 && lat < 1.35 ? 16 * (1 - dLon / 0.028) ** 0.6 : 0;
       // dim horizon band: lights the inside of the rim curl so the lid visibly joins the rim
-      const horizon = !hero && lat > -0.25 && lat < 0.4 ? 0.16 : 0;
+      // horizon band with structure (dim base + a few bright bars), so the lifted tab and the
+      // inside of the rim show real bright/dark reflections instead of flat grey
+      const bars = [-2.4, -0.9, 0.6, 2.0].reduce((acc, c) => {
+        const d = Math.abs(((lon - c + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+        return acc + (d < 0.07 ? 2.2 * (1 - d / 0.07) ** 0.5 : 0);
+      }, 0);
+      const horizon = !hero && lat > -0.25 && lat < 0.4 ? 0.05 + bars : 0;
       const heroStrips = hero
         ? [-2.7, -1.5, -0.35, 0.9, 2.1].reduce((a, c, k) => {
             const d = Math.abs(((lon - c + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
@@ -78,7 +112,7 @@ const makeEnv = (hero = false) => {
             return a + (d < wdt && lat > -0.6 && lat < 1.2 ? 6 * (1 - d / wdt) ** 0.5 : 0);
           }, 0)
         : 0;
-      const top = hero ? (lat > 1.0 ? 0.5 : 0.015) + heroStrips : lat > 0.35 ? 0.018 : 0.004;
+      const top = hero ? (lat > 1.0 ? 0.13 : 0.015) + heroStrips : lat > 0.35 ? 0.018 : 0.004;
       const v = strip + top + (hero ? 0 : horizon);
       const i = (y * w + x) * 4;
       data[i] = data[i + 1] = data[i + 2] = v;
@@ -118,6 +152,17 @@ const makeBrush = (along: 'u' | 'v', n = 4096) => {
   return t;
 };
 
+const blendEnv = (a: THREE.DataTexture, b: THREE.DataTexture, k: number) => {
+  const da = a.image.data as Float32Array, db = b.image.data as Float32Array;
+  const d = new Float32Array(da.length);
+  for (let i = 0; i < d.length; i++) d[i] = da[i] + (db[i] - da[i]) * k;
+  const t = new THREE.DataTexture(d, a.image.width, a.image.height, THREE.RGBAFormat, THREE.FloatType);
+  t.mapping = THREE.EquirectangularReflectionMapping;
+  t.colorSpace = THREE.LinearSRGBColorSpace;
+  t.needsUpdate = true;
+  return t;
+};
+
 const LABEL_W = 2048;
 const LABEL_H = Math.round((LABEL_W * (CAN.bodyTop - CAN.bodyBottom)) / (2 * Math.PI)); // square texels
 const makeLabel = () => {
@@ -151,6 +196,30 @@ const makeLabel = () => {
   g.font = `40px ${FONT}`;
   g.fillText('ENERGY  ·  250ML', cw / 2, ch - 70);
   g.fillRect(cw / 2 - targetW / 2, ch - 140, targetW, 8);
+  // BACK (canvas edges = u 0.5 = facing away): giant vertical GO AGAIN., wrapped across the seam
+  g.save();
+  g.font = `400px ${FONT}`;
+  const bm = g.measureText('GO AGAIN.');
+  const bfs = (400 * ch * 0.9) / bm.width;
+  g.font = `${bfs}px ${FONT}`;
+  const bCap = (bm.actualBoundingBoxAscent / 400) * bfs;
+  for (const x of [0, cw]) {
+    g.save();
+    g.translate(x - bCap / 2, ch / 2);
+    g.rotate(Math.PI / 2); // reads top-to-bottom
+    g.textAlign = 'center';
+    g.fillText('GO AGAIN.', 0, 0);
+    g.restore();
+  }
+  g.restore();
+  // SIDES (+-90deg): the one circle, big black rings, so the spin never shows plain orange
+  g.lineWidth = 46;
+  g.strokeStyle = C.black;
+  for (const x of [cw / 4, (3 * cw) / 4]) {
+    g.beginPath();
+    g.arc(x, ch * 0.5, 175, 0, Math.PI * 2);
+    g.stroke();
+  }
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = THREE.RepeatWrapping;
@@ -161,7 +230,6 @@ const makeLabel = () => {
 
 // ---------------------------------------------------------------- timeline
 const LIFT = (TAB.liftDeg * Math.PI) / 180;
-const SPIN_W = (Math.PI * 2 * 2.2) / 60; // rad per frame (~2.2 rev/s)
 
 export const tabLift = (f: number) => {
   if (f < S.snap || f >= S.collapse) return 0; // closed can before the snap and for the hero
@@ -171,11 +239,19 @@ export const tabLift = (f: number) => {
   return LIFT * t + over;
 };
 
+const SPIN_TOTAL = Math.PI * 2 * 1.5; // 1.5 turns in one second: 9deg/frame at 60fps, no strobing
 const canSpin = (f: number) => {
   if (f < S.collapse) return 0;
-  if (f < S.stop) return -SPIN_W * (S.stop - f); // full speed right up to the beat
-  // dead stop on beat 26: tiny overshoot that snaps back in 6 frames, then nothing moves
-  return Math.sin(ramp(f, S.stop, S.stop + 6, 0, 1, out) * Math.PI) * 0.07;
+  if (f >= S.stop) {
+    // dead stop on beat 25: tiny overshoot that snaps back in 6 frames, then nothing moves
+    return Math.sin(ramp(f, S.stop, S.stop + 6, 0, 1, out) * Math.PI) * 0.06;
+  }
+  // constant top speed reached 8 frames after the start, held right up to the stop
+  const T = S.stop - S.spin;
+  const a = 8 / T;
+  const t = Math.max(0, (f - S.spin) / T);
+  const p = t < a ? (t * t) / (2 * a) / (1 - a / 2) : (t - a / 2) / (1 - a / 2);
+  return -SPIN_TOTAL * (1 - p); // before the spin it shows the back graphic (1.5 turns = back)
 };
 
 const holeCenter0 = new THREE.Vector3(0, TAB_Y + TAB.depth + TAB.bevel, -TAB.holeY);
@@ -228,11 +304,12 @@ export const cameraAt = (f: number): Pose => {
   const heroOff = HERO.pos.clone().sub(HERO.target);
   const heroR = heroOff.length();
   const heroTheta = Math.acos(heroOff.y / heroR);
-  const rimC = new THREE.Vector3(0, CAN.rimY, 0);
-  const t = ramp(f, S.collapse + 4, S.collapse + 60, 0, 1, whip);
+  // orbit about the can's centre: the axis stays on screen centre the whole way, and at t=0
+  // this is exactly the top-down hand-off view (rim at TOP_DIST, 360px radius)
+  const t = ramp(f, S.collapse + 2, S.spin, 0, 1, whip);
   const theta = lerp(0.0001, heroTheta, t);
-  const r = lerp(TOP_DIST, heroR, t);
-  const target = lerpV(rimC, HERO.target, t);
+  const r = lerp(CAN.rimY + TOP_DIST - HERO.target.y, heroR, t);
+  const target = HERO.target.clone();
   let hero: Pose = {
     pos: target.clone().add(new THREE.Vector3(0, Math.cos(theta) * r, Math.sin(theta) * r)),
     target,
@@ -253,8 +330,11 @@ const envRotAt = (f: number) => {
   if (typeof test === 'number') return test;
   if (f < S.swapTo2D) return lerp(SWEEP_A, SWEEP_B, ramp(f, 0, S.swapTo2D, 0, 1, (x) => x * x * (3 - 2 * x)));
   if (f < S.push) return 0.55;
-  return lerp(0.55, SWEEP_A, ramp(f, S.push, S.end - 1, 0, 1, whip));
+  return lerp(0.55, SWEEP_A, envBlendAt(f));
 };
+
+// 0 = hero env, 1 = ring-pull env. Blended only once the lid fills the frame on the push.
+const envBlendAt = (f: number) => ramp(f, S.push + 38, S.push + 56, 0, 1, snap);
 
 // how much "studio light" the scene gets; 0 at the 2D hand-offs
 const lightAt = (f: number) => {
@@ -262,13 +342,13 @@ const lightAt = (f: number) => {
   return ramp(f, S.collapse + 2, S.collapse + 26, 0, 1, snap);
 };
 // ring-pull glows off-white as it becomes the 2D dial
-const tabGlowAt = (f: number) => (f < S.collapse ? ramp(f, S.snap + 12, S.swapTo2D - 3, 0, 1, snap) : 0);
+const tabGlowAt = (f: number) => (f < S.collapse ? ramp(f, S.swapTo2D - 7, S.swapTo2D - 2, 0, 1, snap) : 0);
 // rim glows off-white as the 2D tunnel ring hands over to it
 const rimGlowAt = (f: number) => (f >= S.collapse ? 1 - ramp(f, S.collapse + 2, S.collapse + 22, 0, 1, snap) : 0);
 
 // ---------------------------------------------------------------- scene
 const Lights: React.FC<{f: number}> = ({f}) => {
-  const L = f >= S.collapse ? lightAt(f) * (1 - ramp(f, S.push + 4, S.push + 14, 0, 1, snap)) : 0; // ring pull: env strip only
+  const L = f >= S.collapse ? lightAt(f) * (1 - envBlendAt(f)) : 0; // ring pull: env strip only
   return (
     <>
       {/* rim lights: behind-left and behind-right, grazing the silhouette edges */}
@@ -380,6 +460,8 @@ const Can: React.FC<{f: number; label: THREE.Texture; env: THREE.Texture}> = ({f
     m.envMapRotation.set(0, envRotAt(f), 0); // material envMap ignores scene.environmentRotation
   }
   for (const m of [mats.alu, mats.lid, mats.opening, mats.tab, mats.rim]) m.envMapIntensity = L;
+  // the tab keeps its real reflections through the snap; it only swaps to glow at the end
+  if (f < S.collapse) mats.tab.envMapIntensity = 1 - tabGlowAt(f);
   mats.label.envMapIntensity = 0;
   // label colour is held at its flat value except at the 2D hand-off (black when unlit)
   mats.label.emissiveIntensity = f >= S.collapse ? L : 1;
@@ -420,7 +502,10 @@ export const Scene3D: React.FC<{width: number; height: number}> = ({width, heigh
   const f = useCurrentFrame();
   const env = useMemo(() => makeEnv(), []);
   const heroEnv = useMemo(() => makeEnv(true), []);
-  const envNow = f >= S.collapse && f < S.push + 14 ? heroEnv : env; // swap mid-whip so the last frame = frame 0
+  const k = f >= S.collapse ? Math.round(envBlendAt(f) * 24) / 24 : 1;
+  const blended = useMemo(() => (k > 0 && k < 1 ? blendEnv(heroEnv, env, k) : null), [k, heroEnv, env]);
+  useEffect(() => () => blended?.dispose(), [blended]);
+  const envNow = f < S.collapse || k >= 1 ? env : k <= 0 ? heroEnv : blended!;
   const [label, setLabel] = useState<THREE.Texture | null>(null);
   const [handle] = useState(() => delayRender('can label'));
   useEffect(() => {

@@ -1,5 +1,5 @@
 import React from 'react';
-import {random, useCurrentFrame} from 'remotion';
+import {Easing, random, useCurrentFrame} from 'remotion';
 import {FONT} from './font';
 import {DIAL_R, FOCAL, RIM_PX, RIM_STROKE, RING_OUT_EFF, SNAP_DIST, TAB} from './geo';
 import {C, lerp, out, ramp, S, snap, whip} from './timing';
@@ -13,6 +13,7 @@ const BEZEL_OUT = DIAL_R + 26;
 const MID_R = (BEZEL_IN + BEZEL_OUT) / 2;
 const BEZEL_W = BEZEL_OUT - BEZEL_IN;
 const TICKS = 60;
+export const GO_APPROACH_START = S.words[2] + 15 + 2; // BEHIND passes the lens
 const GREY = '#3a3a3a';
 const b6 = S.swapTo2D + 30; // beat 6
 
@@ -50,13 +51,6 @@ const tabPath = (ringOut: number, noseDist: number, noseR: number, hole: number)
 };
 
 // ---- needle / hand angle (deg, 0 = up, clockwise)
-const SPEED_STEPS: [number, number][] = [
-  [S.speedo + 30, 45],
-  [S.speedo + 60, 90],
-  [S.speedo + 90, 130],
-  [S.speedo + 120, 170],
-  [S.limit, 200],
-];
 const speedToDeg = (v: number) => -135 + (v / 200) * 270;
 
 const handDeg = (f: number) => {
@@ -64,18 +58,48 @@ const handDeg = (f: number) => {
   for (let t = S.swapTo2D + 15; t < S.speedo; t += 15) a += 30 * ramp(f, t, t + 5, 0, 1, out);
   return a;
 };
-export const speedAt = (f: number) => {
-  let v = 0;
-  for (const [t, val] of SPEED_STEPS) {
-    // each step snaps in over 7 frames and LANDS on its beat
-    if (f >= t - 7) v = lerp(v, val, ramp(f, t - 7, t, 0, 1, out));
+
+// Speed keys every 8th note, landing 40/80/120/160 on beats 9-12 and 200 on beat 13.
+// Consecutive eased segments with no gaps: the needle never sits still.
+const SPEED_START = S.speedo + 18;
+const SPEED_KEYS: [number, number][] = [[SPEED_START, 0]];
+for (let k = 1; k <= 9; k++) SPEED_KEYS.push([S.speedo + 15 + 15 * k, 20 + 20 * k]);
+// later surges get a sharper attack: the climb feels like it is accelerating
+const surgeEase = (k: number) => Easing.bezier(0.55 + k * 0.03, 0, 0.35 - k * 0.02, 1);
+const keyed = (f: number, keys: [number, number][], ease: (k: number) => (x: number) => number) => {
+  if (f <= keys[0][0]) return keys[0][1];
+  for (let k = 1; k < keys.length; k++) {
+    const [t0, v0] = keys[k - 1];
+    const [t1, v1] = keys[k];
+    if (f < t1) return lerp(v0, v1, ramp(f, t0, t1, 0, 1, ease(k)));
   }
-  return v;
+  return keys[keys.length - 1][1];
 };
+export const speedAt = (f: number) => keyed(f, SPEED_KEYS, surgeEase);
+
+// dial grows on every beat until the frame crops it
+const GROW_KEYS: [number, number][] = [
+  [S.speedo, 1],
+  [S.speedo + 30, 1.12],
+  [S.speedo + 60, 1.3],
+  [S.speedo + 90, 1.55],
+  [S.speedo + 120, 1.85],
+  [S.limit - 2, 2.15],
+];
+const growAt = (f: number) => keyed(f, GROW_KEYS, () => Easing.bezier(0.6, 0, 0.2, 1));
+
+// huge numbers slam in behind the dial on beats 9-12
+const BIG_NUMS: [number, string][] = [
+  [S.speedo + 30, '40'],
+  [S.speedo + 60, '80'],
+  [S.speedo + 90, '120'],
+  [S.speedo + 120, '160'],
+];
+
 const needleDeg = (f: number) => {
   if (f < S.speedo) return handDeg(f);
-  const toZero = lerp(handDeg(S.speedo), -135, ramp(f, S.speedo, S.speedo + 16, 0, 1, snap));
-  if (f < S.speedo + 30) return toZero;
+  const toZero = lerp(handDeg(S.speedo), -135, ramp(f, S.speedo, SPEED_START, 0, 1, snap));
+  if (f < SPEED_START) return toZero;
   let d = speedToDeg(speedAt(f));
   if (f >= S.limit) {
     // slam into the pin: overshoot + chatter
@@ -86,7 +110,7 @@ const needleDeg = (f: number) => {
 };
 
 // ---- tunnel travel (ring0 = the dial at z=1)
-const SP = 0.4;
+const SP = 1.0; // ring spacing in depth: fewer rings, no muddy centre
 const near = 0.06;
 const travelAt = (f: number) => {
   if (f < S.dive) return 0;
@@ -151,6 +175,8 @@ export const Circle2D: React.FC = () => {
   // the needle slams the pin on beat 13 and knocks the whole dial right: hard whip,
   // small overshoot, short decaying shake. Recentres on the dive.
   const hit = ramp(f, S.limit, S.limit + 5, 0, 1, out);
+  // the grown dial is knocked back to size by the same hit
+  const dialScale = f >= S.speedo ? lerp(growAt(f), 1, hit) : 1;
   const over = Math.sin(ramp(f, S.limit + 4, S.limit + 11, 0, 1, out) * Math.PI) * 34;
   const shakeK = f >= S.limit + 4 && f < S.limit + 16 ? (1 - (f - S.limit - 4) / 12) * 14 : 0;
   const back = 1 - ramp(f, S.dive, S.dive + 16, 0, 1, snap);
@@ -161,16 +187,17 @@ export const Circle2D: React.FC = () => {
   // tunnel rings
   const rings: {r: number; w: number; c: string; k: number}[] = [];
   if (f >= S.dive) {
-    const farVis = lerp(1, 34, ramp(f, S.dive, S.dive + 24, 0, 1, out));
+    const farVis = lerp(1, 6.5, ramp(f, S.dive, S.dive + 24, 0, 1, out));
     const kMin = Math.max(1, Math.ceil((travel + near - 1) / SP));
-    const goBeat = f >= S.words[3] && col === 0; // GO: rings drop to grey so the orange word owns it
+    // grey from the moment GO starts coming until it is gone (the O becomes the rim circle)
+    const goBeat = f >= GO_APPROACH_START;
     for (let k = kMin; k < kMin + 90; k++) {
       const z = ringScreen(f, k);
       if (z <= near || z > farVis) continue;
       const r = MID_R / z;
-      const w = BEZEL_W / z;
+      const w = BEZEL_W * Math.max(1 / z, 0.34); // distant rings keep a solid stroke
       // rings are only ever orange or dark grey, never off-white, so the words stay readable
-      const c = col > 0 ? C.orange : goBeat ? GREY : k % 3 === 0 ? C.orange : GREY;
+      const c = goBeat ? GREY : k % 2 === 0 ? C.orange : GREY;
       rings.push({r: lerp(r, RIM_PX, col), w: lerp(w, RIM_STROKE, col), c, k});
     }
   }
@@ -181,13 +208,25 @@ export const Circle2D: React.FC = () => {
 
   return (
     <svg width={1920} height={1080} viewBox="0 0 1920 1080" style={{position: 'absolute', inset: 0}}>
+      {f >= BIG_NUMS[0][0] && f < S.limit && (() => {
+        let n = BIG_NUMS[0];
+        for (const b of BIG_NUMS) if (f >= b[0]) n = b;
+        const punch = 1.3 - 0.3 * ramp(f, n[0], n[0] + 6, 0, 1, out);
+        return (
+          <text x={960} y={560} textAnchor="middle" dominantBaseline="central" fill={GREY}
+            transform={`translate(960 560) scale(${punch}) translate(-960 -560)`}
+            style={{fontFamily: FONT, fontSize: 1500, letterSpacing: '0.02em'}}>
+            {n[1]}
+          </text>
+        );
+      })()}
       {/* the whole tunnel hangs off the dial, so it opens wherever the dial is mid-recentre */}
       <g transform={`translate(${960 + dialX} ${540 + dialY})`}>
         {rings.map((r) => (
           <circle key={r.k} r={r.r} fill="none" stroke={r.c} strokeWidth={Math.min(r.w, 2 * r.r)} />
         ))}
         {showDial && (
-          <g transform={`scale(${s0})`}>
+          <g transform={`scale(${s0 * dialScale})`}>
             {/* MAX: huge, M cropped by the left edge, X clear of the dial; flies off with the dive */}
             <g>
             {/* giant cropped type behind the dial face */}
@@ -201,12 +240,12 @@ export const Circle2D: React.FC = () => {
             >
               {f >= S.swapTo2D + 16 ? giant : ''}
             </text>
-            {/* face (opens like an iris on the dive) */}
-            <path
+            {/* face: stopwatch only (speedo face is open so the big numbers read behind it) */}
+            {f < S.speedo && <path
               d={tabPath(BEZEL_IN + 0.5, 0, 0, Math.max(0.01, iris * BEZEL_IN))}
               fill={C.black}
               fillRule="evenodd"
-            />
+            />}
             {/* bezel / ring-pull silhouette */}
             <path d={tabPath(ringOut, noseDist, noseR, holeNow)} fill={ringColor} fillRule="evenodd" />
             {/* crown */}
@@ -275,10 +314,11 @@ export const Circle2D: React.FC = () => {
         )}
       </g>
       {f >= S.limit + 2 && f < S.dive + 12 && (
-        <g transform={`translate(${440 - 2600 * ramp(f, S.dive, S.dive + 10, 0, 1, (x) => x * x * x)} ${540 + dialY}) scale(${maxPunch})`}>
-          {/* MAX: huge, M cropped by the left edge, X clear of the dial */}
-          <text x={0} y={0} textAnchor="middle" dominantBaseline="central" textLength={1200}
-            lengthAdjust="spacingAndGlyphs" fill={C.off} style={{fontFamily: FONT, fontSize: 1000}}>
+        // MAX: Anton at 760px squeezed to 85% width. Ink starts 0.038em after the pen; pen
+        // placed so the ink starts at x=-50: half of the M's ~100px left stem stays on screen.
+        <g transform={`translate(${-74.5 - 2600 * ramp(f, S.dive, S.dive + 10, 0, 1, (x) => x * x * x)} ${540 + dialY}) scale(${0.85 * maxPunch} ${maxPunch})`}>
+          <text x={0} y={0} textAnchor="start" dominantBaseline="central" fill={C.off}
+            style={{fontFamily: FONT, fontSize: 760}}>
             MAX
           </text>
         </g>

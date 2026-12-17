@@ -14,10 +14,11 @@ export const S = {
   limit: b(13),
   dive: b(14),
   words: [b(15), b(17), b(19), b(21)],
-  collapse: b(22),
-  stop: b(26),
-  lap: b(28),
-  goAgain: b(29),
+  collapse: b(22), // 11.0s: O -> can rim
+  spin: b(23), // 11.5s: spin starts
+  stop: b(25), // 12.5s: dead stop
+  lap: b(26), // 13.0s: giant LAP slams in
+  goAgain: b(27), // 13.5s: "Go again."
   push: b(30),
   end: b(32),
 };

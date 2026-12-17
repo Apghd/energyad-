@@ -173,44 +173,129 @@ const bassHit = () => {
   return d;
 };
 
-// ---------- arrangement (beat track only; SFX are separate stems) ----------
+// ---------- extra layers ----------
+const arpNote = (freq, len = 0.11) => { // plucky square-ish 16th
+  const d = buf(len);
+  let lp = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR;
+    let v = 0;
+    for (let h = 1; h <= 7; h += 2) v += Math.sin(2 * Math.PI * freq * h * t) / h;
+    const env = Math.min(1, t * 800) * Math.exp(-t * 26);
+    lp += (v - lp) * 0.35;
+    d[i] = lp * env;
+  }
+  return d;
+};
+const stab = (freqs, len = 0.22) => { // short saw chord on the beat
+  const d = buf(len);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR;
+    let v = 0;
+    for (const f of freqs) for (let h = 1; h <= 6; h++) v += Math.sin(2 * Math.PI * f * h * t) / h;
+    d[i] = v * Math.min(1, t * 600) * Math.exp(-t * 14) * 0.25;
+  }
+  return d;
+};
+const crash = (len = 1.6) => {
+  const d = buf(len);
+  let prev = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR;
+    const n = noise();
+    const hp = n - prev; prev = n;
+    d[i] = hp * Math.exp(-t * 3.2) * (0.6 + 0.4 * Math.exp(-t * 30));
+  }
+  return d;
+};
+const riser = (len) => { // noise sweep + gliding tone, both swelling
+  const d = buf(len);
+  let lp = 0, ph = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / SR, x = t / len;
+    lp += (noise() - lp) * (0.02 + 0.6 * x * x);
+    const f = 220 * Math.pow(8, x);
+    ph += (2 * Math.PI * f) / SR;
+    d[i] = (lp * 1.4 + Math.sin(ph) * 0.35) * Math.pow(x, 1.8);
+  }
+  return d;
+};
+
+// ---------- arrangement: one premixed, limited master (public/audio/mix.wav) ----------
+// beat b starts at b*0.5s. Key moments: crack 2.0s, layer A 4.0s, layer B + dive 7.0s,
+// riser 9.0-10.75s, silence 10.75-11.0s, hit 11.0s (O -> rim), spin 11.5s, stop hit 12.5s,
+// LAP slam 13.0s, "Go again." 13.5s, push 15.0s.
 const TOTAL = 32 * BEAT;
-const beat = buf(TOTAL + 0.5);
+const mix = buf(TOTAL);
 const K = kick(), C = clap(), H = hat(), OH = hat(0.18), T = tick();
 const roots = [41.2, 41.2, 49.0, 36.7]; // E1 E1 G1 D1 per bar
+const arpSeq = [329.6, 392.0, 493.9, 659.3, 493.9, 392.0, 329.6, 493.9]; // E4 G4 B4 E5...
+const CR = crash();
 
 for (let b = 0; b < 32; b++) {
   const t = b * BEAT;
   const bar = Math.floor(b / 4);
   const inBar = b % 4;
-  const intro = b < 4;          // 0-4: just ticking
-  const breakdown = b >= 26 && b < 28; // after can stops dead: space
-  if (intro) {
-    add(beat, T, t, 0.5);
-    add(beat, T, t + BEAT / 2, 0.25);
+  if (b < 4) { // intro: ticking only
+    add(mix, T, t, 0.5);
+    add(mix, T, t + BEAT / 2, 0.25);
     continue;
   }
-  if (breakdown) {
-    if (b === 26) add(beat, K, t, 1.0);
-    add(beat, H, t + BEAT / 2, 0.15);
-    continue;
+  if (b === 25) continue; // 12.5-13.0: dead stop, a full beat of stillness (hit tail only)
+  add(mix, K, t, 1.0);
+  if (inBar === 1 || inBar === 3) add(mix, C, t, 0.55);
+  add(mix, OH, t + BEAT / 2, 0.2);
+  add(mix, H, t + BEAT / 4, 0.12);
+  add(mix, H, t + (3 * BEAT) / 4, 0.12);
+  if (b >= 4 && b < 8) add(mix, T, t + BEAT / 2, 0.3); // stopwatch ticks
+  add(mix, bassNote(roots[bar % 4], BEAT * 0.45), t + BEAT / 2, 0.55);
+  // LAYER A from 4.0s: 16th-note arp
+  if (b >= 8) for (let s16 = 0; s16 < 4; s16++) add(mix, arpNote(arpSeq[(b * 4 + s16) % 8]), t + (s16 * BEAT) / 4, 0.16);
+  // LAYER B from 7.0s (tunnel): double-time kick + stab chord on every beat
+  if (b >= 14 && b < 22) {
+    add(mix, K, t + BEAT / 2, 0.55);
+    add(mix, stab([164.8, 246.9, 329.6]), t, 0.5);
   }
-  add(beat, K, t, 1.0);
-  if (inBar === 1 || inBar === 3) add(beat, C, t, 0.55);
-  // offbeat open hat + 16th closed hats
-  add(beat, OH, t + BEAT / 2, 0.22);
-  add(beat, H, t + BEAT / 4, 0.12);
-  add(beat, H, t + (3 * BEAT) / 4, 0.12);
-  // tunnel section (14-22): double-time kick for drive
-  if (b >= 14 && b < 22) add(beat, K, t + BEAT / 2, 0.55);
-  // stopwatch section ticks on top
-  if (b >= 4 && b < 8) add(beat, T, t + BEAT / 2, 0.3);
-  // offbeat bass
-  const r = roots[bar % 4];
-  add(beat, bassNote(r, BEAT * 0.45), t + BEAT / 2, 0.55);
+  if (b >= 26) add(mix, stab([164.8, 246.9, 329.6]), t, 0.35); // end section keeps the stab
 }
-writeWav('beat.wav', beat, 0.85);
+// riser 9.0 -> 10.75, with a snare roll tightening into the silence
+add(mix, riser(1.75), 9.0, 0.55);
+for (let t = 9.75; t < 10.75; ) {
+  const step = t < 10.25 ? BEAT / 4 : BEAT / 8;
+  add(mix, C, t, 0.25 + 0.35 * ((t - 9.75) / 1.0));
+  t += step;
+}
+// half a beat of silence before the hit: hard mute everything 10.75 -> 11.0
+mix.fill(0, Math.round(10.75 * SR), Math.round(11.0 * SR));
+// hits (added after the mute so their own starts are clean)
+add(mix, canCrack(), 119 / 60);
+add(mix, whoosh(1.0, 0.8), 7.0 - 0.8, 0.8); // dive peak lands on 7.0
+add(mix, bassHit(), 11.0, 1.0); // O lands on the rim
+add(mix, CR, 11.0, 0.45);
+add(mix, K, 11.0, 1.0);
+const BH = bassHit();
+// stop hit at 12.5: shorten the tail so 13.0 is clean
+const stopHit = BH.slice(0, Math.round(0.5 * SR)).map((v, i, a) => v * Math.min(1, (a.length - i) / (0.06 * SR)));
+add(mix, stopHit, 12.5, 0.9);
+add(mix, K, 13.0, 1.0); // LAP slam
+add(mix, CR, 13.0, 0.4);
+add(mix, whoosh(1.0, 0.8), 15.25 - 0.8, 0.6); // final push
 
-writeWav('crack.wav', canCrack());
-writeWav('whoosh.wav', whoosh(1.0, 0.8));
-writeWav('basshit.wav', bassHit());
+// master: gentle soft-clip limiter, then normalise to -1.5 dBFS (AAC overshoot headroom)
+let pk = 0;
+for (const v of mix) pk = Math.max(pk, Math.abs(v));
+for (let i = 0; i < mix.length; i++) mix[i] = Math.tanh((mix[i] / pk) * 1.6) / Math.tanh(1.6);
+const writeMaster = (name, data, peakDb) => {
+  let p = 0;
+  for (const v of data) p = Math.max(p, Math.abs(v));
+  const g = Math.pow(10, peakDb / 20) / p;
+  const b = Buffer.alloc(44 + data.length * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + data.length * 2, 4); b.write('WAVE', 8);
+  b.write('fmt ', 12); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(SR, 24); b.writeUInt32LE(SR * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
+  b.write('data', 36); b.writeUInt32LE(data.length * 2, 40);
+  for (let i = 0; i < data.length; i++) b.writeInt16LE(Math.round(Math.max(-1, Math.min(1, data[i] * g)) * 32767), 44 + i * 2);
+  fs.writeFileSync(path.join(OUT, name), b);
+  console.log('wrote', name, 'peak', peakDb, 'dBFS');
+};
+writeMaster('mix.wav', mix, -1.5);
