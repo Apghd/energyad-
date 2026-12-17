@@ -1,0 +1,28 @@
+{
+  "name": "lap-ad",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "studio": "remotion studio",
+    "audio": "node scripts/make-audio.mjs",
+    "stills": "node scripts/render-stills.mjs",
+    "render": "remotion render LapAd out/lap-ad.mp4"
+  },
+  "dependencies": {
+    "@fontsource/anton": "^5.3.1",
+    "@react-three/fiber": "^9.8.2",
+    "@remotion/bundler": "^4.0.550",
+    "@remotion/cli": "^4.0.550",
+    "@remotion/renderer": "^4.0.550",
+    "@remotion/three": "^4.0.550",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "^4.0.550",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2"
+  }
+}

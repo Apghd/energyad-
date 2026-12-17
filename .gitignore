@@ -1,0 +1,4 @@
+node_modules/
+.remotion/
+*.log
+# NOTE: /out is intentionally NOT ignored so renders are visible on GitHub
